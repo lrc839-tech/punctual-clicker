@@ -258,6 +258,117 @@ enum CalibrationServerTests {
             try expect(s.summary()["samplesClockValidAtEvent"] as? Bool == true && number(s.summary(), "latestReceivedMs")==3_000_030, "更换时钟破坏了历史事件证据")
         }
 
+        try check("独立整分验时无需计划或发送事件，回传等待不混入收到时刻") {
+            let source = CalibrationClockSource()
+            let anchor = 1_800_000_000_400.0, target = 1_800_000_000_000.0
+            try source.use(CalibrationTimeReference(id: "simple-clock", epochMs: anchor,
+                monoNs: CalibrationClockSource.nowNs(), uncertaintyMs: 6, validityMs: 30,
+                driftPPM: 10, source: "test.ntp.example"))
+            let simple = CalibrationState(reportURL: root.appendingPathComponent("simple/old-batch.json"), clockSource: source)
+            let phoneClock: [String: Any] = ["clockId": "simple-clock", "timeBasis": "ntp-utc",
+                "calibratedAtMacMs": anchor, "uncertaintyEstimateMs": 2, "rttMs": 4]
+            let ready = try simple.ingestSimpleReady(["clock": phoneClock, "deviceKind": "iphone"])
+            try expect(ready["clockFresh"] as? Bool == true && number(ready, "clockUncertaintyEstimateMs")==2, "独立就绪失败")
+            let body: [String: Any] = ["id": "simple-a", "clockId": "simple-clock", "timeBasis": "ntp-utc",
+                "targetMs": target, "receivedMs": anchor+10, "clock": phoneClock]
+            usleep(80_000)
+            let saved = try simple.ingestSimpleClick(body)
+            try expect(number(saved, "receivedMs")==anchor+10 && number(saved, "errorMs")==410, "报告等待被算入收到时间")
+            try expect(saved["hasResult"] as? Bool == true && saved["clockValidAtEvent"] as? Bool == true, "有效历史事件未保存")
+            try expect((saved["receivedBeijing"] as? String)?.hasSuffix(".410") == true, "接收时刻毫秒错误")
+            try expect(simple.simpleStatusSnapshot()["clockFresh"] as? Bool == false, "过期就绪仍可用")
+            try expect(number(simple.summary(), "sampleCount")==0, "独立验时污染了旧计划")
+            try expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("simple/simple-click-latest.json").path), "独立记录未落盘")
+            _ = try simple.ingestSimpleClick(body)
+            var modified = body; modified["receivedMs"] = anchor+11
+            try rejects { _ = try simple.ingestSimpleClick(modified) }
+            try source.use(nil)
+            try expect(number(simple.simpleClickSnapshot(), "receivedMs")==anchor+10, "更换时钟破坏历史结果")
+            _ = try simple.ingestSimpleClick(body)
+        }
+        try check("独立验时拒绝非整分、错时钟和过期手机校时，失败不改已有值") {
+            let source = CalibrationClockSource(), anchor = 1_800_000_000_400.0
+            try source.use(CalibrationTimeReference(id: "simple-valid", epochMs: anchor,
+                monoNs: CalibrationClockSource.nowNs(), uncertaintyMs: 5, validityMs: 120_000,
+                driftPPM: 10, source: "test.ntp.example"))
+            let simple = CalibrationState(reportURL: root.appendingPathComponent("simple-invalid/batch.json"), clockSource: source)
+            let phone: [String: Any] = ["clockId": "simple-valid", "timeBasis": "ntp-utc",
+                "calibratedAtMacMs": anchor, "uncertaintyEstimateMs": 2, "rttMs": 4]
+            let body: [String: Any] = ["id": "valid", "clockId": "simple-valid", "timeBasis": "ntp-utc",
+                "targetMs": 1_800_000_000_000.0, "receivedMs": anchor+10, "clock": phone]
+            _ = try simple.ingestSimpleClick(body)
+            for change: [String: Any] in [["targetMs": 1_800_000_000_001.0], ["clockId": "other"],
+                ["receivedMs": anchor+200_000], ["timeBasis": "raw-system"], ["receivedMs": Double.nan]] {
+                var invalid = body; invalid.merge(change) { _, new in new }; invalid["id"] = "invalid"
+                try rejects { _ = try simple.ingestSimpleClick(invalid) }
+            }
+            var old = phone; old["calibratedAtMacMs"] = anchor-60_001
+            var invalid = body; invalid["clock"] = old; invalid["id"] = "old"
+            try rejects { _ = try simple.ingestSimpleClick(invalid) }
+            try expect(simple.simpleClickSnapshot()["id"] as? String == "valid", "失败请求覆盖了有效记录")
+        }
+
+        try check("后台授时换锚后旧事件仍按原时钟验证，迟到回传不盖掉新事件") {
+            let source = CalibrationClockSource(), anchor = 1_800_000_000_400.0
+            let old = CalibrationTimeReference(id: "old-simple", epochMs: anchor, monoNs: CalibrationClockSource.nowNs(),
+                uncertaintyMs: 5, validityMs: 120_000, driftPPM: 10, source: "old.ntp.example")
+            try source.use(old)
+            let s = CalibrationState(reportURL: root.appendingPathComponent("history/batch.json"), clockSource: source)
+            let clock: [String: Any] = ["clockId": old.id, "timeBasis": "ntp-utc", "calibratedAtMacMs": anchor,
+                "uncertaintyEstimateMs": 2, "rttMs": 4]
+            try source.use(CalibrationTimeReference(id: "new-simple", epochMs: anchor+100, monoNs: CalibrationClockSource.nowNs(),
+                uncertaintyMs: 6, validityMs: 120_000, driftPPM: 10, source: "new.ntp.example"))
+            let body: [String: Any] = ["id": "captured-before-refresh", "clockId": old.id, "timeBasis": "ntp-utc",
+                "targetMs": 1_800_000_000_000.0, "receivedMs": anchor+10, "clock": clock, "deviceKind": "iphone"]
+            let result = try s.ingestSimpleClick(body)
+            try expect(result["source"] as? String == "old.ntp.example" && number(result, "errorMs")==410, "旧事件被新锚重标时间或拒绝")
+            var newer = body; newer["id"] = "newer"; newer["receivedMs"] = anchor+20
+            _ = try s.ingestSimpleClick(newer)
+            _ = try s.ingestSimpleClick(body)
+            try expect(s.simplePhoneClickSnapshot()["id"] as? String == "newer", "迟到旧上传覆盖了最新手机事件")
+        }
+        try check("Mac预览不能替代手机就绪，也不覆盖专用手机回执") {
+            let source = CalibrationClockSource(), anchor = 1_800_000_000_400.0
+            try source.use(CalibrationTimeReference(id: "device", epochMs: anchor, monoNs: CalibrationClockSource.nowNs(),
+                uncertaintyMs: 5, validityMs: 120_000, driftPPM: 10, source: "test.ntp.example"))
+            let s = CalibrationState(reportURL: root.appendingPathComponent("device/batch.json"), clockSource: source)
+            let clock: [String: Any] = ["clockId": "device", "timeBasis": "ntp-utc", "calibratedAtMacMs": anchor,
+                "uncertaintyEstimateMs": 2, "rttMs": 4]
+            let desktop = try s.ingestSimpleReady(["clock": clock, "deviceKind": "desktop"])
+            try expect(desktop["phoneReady"] as? Bool == false && s.simpleStatusSnapshot()["phoneReady"] as? Bool == false, "Mac被视为手机就绪")
+            _ = try s.ingestSimpleReady(["clock": clock, "deviceKind": "iphone"])
+            _ = try s.ingestSimpleReady(["clock": clock, "deviceKind": "desktop"])
+            try expect(s.simpleStatusSnapshot()["phoneReady"] as? Bool == true, "桌面预览覆盖了手机就绪")
+            var body: [String: Any] = ["id": "phone", "clockId": "device", "timeBasis": "ntp-utc",
+                "targetMs": 1_800_000_000_000.0, "receivedMs": anchor+10, "clock": clock, "deviceKind": "iphone"]
+            _ = try s.ingestSimpleClick(body)
+            body["id"] = "desktop"; body["deviceKind"] = "desktop"; body["receivedMs"] = anchor+20
+            _ = try s.ingestSimpleClick(body)
+            try expect(s.simpleClickSnapshot()["id"] as? String == "desktop" && s.simplePhoneClickSnapshot()["id"] as? String == "phone", "桌面事件混入手机回执")
+        }
+
+        try check("手机就绪心跳3.5秒后过期，隐藏立即撤销且桌面或异钟不能撤销") {
+            let source = CalibrationClockSource(), anchor = 1_800_000_000_400.0
+            try source.use(CalibrationTimeReference(id: "heartbeat", epochMs: anchor, monoNs: CalibrationClockSource.nowNs(),
+                uncertaintyMs: 5, validityMs: 120_000, driftPPM: 10, source: "test.ntp.example"))
+            let s = CalibrationState(reportURL: root.appendingPathComponent("heartbeat/batch.json"), clockSource: source)
+            let clock: [String: Any] = ["clockId": "heartbeat", "timeBasis": "ntp-utc", "calibratedAtMacMs": anchor,
+                "uncertaintyEstimateMs": 2, "rttMs": 4]
+            _ = try s.ingestSimpleReady(["clock": clock, "deviceKind": "iphone"])
+            _ = try s.ingestSimpleReady(["clock": clock, "deviceKind": "desktop", "visible": false])
+            try expect(s.simpleStatusSnapshot()["phoneReady"] as? Bool == true, "Mac撤销了手机状态")
+            _ = try s.ingestSimpleReady(["clock": ["clockId": "other"], "deviceKind": "iphone", "visible": false])
+            try expect(s.simpleStatusSnapshot()["phoneReady"] as? Bool == true, "旧页面异钟撤销了手机状态")
+            _ = try s.ingestSimpleReady(["clock": clock, "deviceKind": "iphone", "visible": false])
+            try expect(s.simpleStatusSnapshot()["phoneReady"] as? Bool == false, "手机隐藏后仍就绪")
+            _ = try s.ingestSimpleReady(["clock": clock, "deviceKind": "iphone"])
+            usleep(3_600_000)
+            let status = s.simpleStatusSnapshot()
+            try expect(status["clockFresh"] as? Bool == true && status["phoneReady"] as? Bool == false, "手机无心跳仍被判就绪")
+            _ = try s.ingestSimpleReady(["clock": clock, "deviceKind": "iphone"])
+            try expect(s.simpleStatusSnapshot()["phoneReady"] as? Bool == true, "心跳恢复后不能就绪")
+        }
+
         try Data("<!doctype html><p>原生手机校准 · 校时 20 轮</p>".utf8).write(to: root.appendingPathComponent("index.html"))
         let server = try CalibrationHTTPServer(port: 0, resourceRoot: root, reports: root.appendingPathComponent("http"))
         defer { server.stop() }
@@ -312,6 +423,17 @@ enum CalibrationServerTests {
             try expect(try request(port, "/samples", body: ["runId": "http-ntp-run", "clockId": "http-ntp", "samples": [["index": 1, "receivedMacMs": target+30]], "clock": clock]).status==200, "NTP样本上传失败")
             let result = try request(port, "/send-events", body: ["runId": "http-ntp-run", "clockId": "http-ntp", "events": [["index": 1, "sentUpMs": target]]]).json()
             try expect(number(result, "medianLatencyMs")==30 && number(result, "latestTargetMs")==target, "NTP HTTP计算错误")
+            let simpleReceived = number(try request(port, "/time").json(), "sendMs")!
+            let simpleClock: [String: Any] = ["clockId": "http-ntp", "timeBasis": "ntp-utc",
+                "calibratedAtMacMs": number(t, "receiveMs")!, "uncertaintyEstimateMs": 2, "rttMs": 4]
+            try expect(try request(port, "/simple-ready", body: ["clock": simpleClock, "deviceKind": "iphone"]).status==200, "HTTP独立就绪POST失败")
+            let ready = try request(port, "/simple-status").json()
+            try expect(ready["clockFresh"] as? Bool == true && ready["clockId"] as? String == "http-ntp", "HTTP独立就绪GET失败")
+            let simpleBody: [String: Any] = ["id": "http-simple", "clockId": "http-ntp", "timeBasis": "ntp-utc",
+                "targetMs": floor(simpleReceived/60_000)*60_000, "receivedMs": simpleReceived, "clock": simpleClock]
+            try expect(try request(port, "/simple-click", body: simpleBody, origin: "http://evil.example").status==403, "独立验时接受跨站写入")
+            try expect(try request(port, "/simple-click", body: simpleBody).status==200, "HTTP独立验时POST失败")
+            try expect(number(try request(port, "/simple-click").json(), "receivedMs")==simpleReceived, "HTTP独立验时GET错误")
             try server.useTimeReference(nil)
             let raw = try request(port, "/time").json()
             try expect(raw["timeBasis"] as? String=="raw-system" && abs(number(raw, "sendMs")!-Date().timeIntervalSince1970*1000)<1000, "NTP测试污染了原本机测试时钟")

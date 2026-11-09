@@ -1,17 +1,17 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>准点点击器 · 手机路径校准</title>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>准点点击器 · NTP 整分验时</title>
 <style>
-:root{font:16px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#152639;background:#f2f5f8;color-scheme:light}*{box-sizing:border-box}body{margin:0;padding:22px 18px 32px;max-width:700px;margin:auto}h1{font-size:26px;margin:8px 0}p{line-height:1.55;color:#526477;font-size:14px}.eyebrow{font-size:12px;color:#4160b6;letter-spacing:.1em;font-weight:650}.card{background:#fff;border:1px solid #e0e6ed;border-radius:18px;padding:18px;margin:16px 0}.row{display:flex;gap:10px;align-items:center;justify-content:space-between}button{font:inherit;cursor:pointer;border:0;border-radius:10px;padding:12px 15px;background:#185adc;color:white}button:disabled{opacity:.5}.secondary{background:#e9eef7;color:#24446c}.metrics{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:16px}.metric span{display:block;font-size:12px;color:#6f8092}.metric strong{display:block;margin-top:5px;font-size:21px;font-variant-numeric:tabular-nums}#clock-card .metric span{height:2.8em}#rtt,#uncertainty{height:2.6em;line-height:1.3;overflow:hidden}.target{width:100%;height:32vh;min-height:205px;background:#185adc;border:3px solid #377dfd;border-radius:20px;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;touch-action:none;user-select:none;-webkit-user-select:none;gap:10px;margin:18px 0}.target strong{font-size:28px}.target span{opacity:.8;font-size:13px}.target.hit{background:#168268;border-color:#27b598}.mono{font-variant-numeric:tabular-nums;font-family:ui-monospace,monospace}.status{font-size:13px;line-height:1.55}.warning{font-size:12px;color:#8b6030;background:#fff6e9;padding:12px;border-radius:10px}table{width:100%;font-size:12px;border-collapse:collapse;text-align:right}td,th{padding:9px 5px;border-bottom:1px solid #edf0f4}th:first-child,td:first-child{text-align:left}.log{max-height:240px;overflow:auto}#clock-status,#plan-status,#clock-age{height:3.1em;overflow:auto}.timestamps{display:grid;gap:12px;margin-top:16px}.timestamp{display:flex;justify-content:space-between;align-items:center;gap:10px}.timestamp strong{font-size:20px;white-space:nowrap}.timestamp span{font-size:13px;color:#526477}#time-basis,#target-date{font-size:12px}a{color:#185adc}input{width:80px;font:inherit;padding:9px;border:1px solid #ccd7e5;border-radius:8px}
+:root{font:16px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#172c42;background:#f2f5f8;color-scheme:light}*{box-sizing:border-box}body{margin:0;padding:0 18px 28px;max-width:700px;margin:auto}h1{font-size:24px;margin:0 0 10px}p{line-height:1.5}.top{height:calc(50svh - 110px);min-height:120px;padding-top:20px;overflow:auto}.subtitle{font-size:13px;color:#627486;margin:0 0 12px}.live{font:20px ui-monospace,monospace;letter-spacing:-.4px;white-space:nowrap}.ready{color:#176248;font-size:13px;min-height:2.8em;line-height:1.4;margin:8px 0}.target{width:100%;height:220px;background:#185adc;border:3px solid #377dfd;border-radius:20px;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;touch-action:none;user-select:none;-webkit-user-select:none;gap:12px;margin:0;cursor:pointer}.target strong{font-size:27px}.target span{font-size:14px}.target.hit{background:#147354;border-color:#38b68c}.card{background:#fff;border:1px solid #e0e6ed;border-radius:18px;padding:16px;margin:16px 0}.row{display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap}button{font:inherit;border:0;border-radius:10px;padding:10px 13px;background:#e5edf9;color:#20477e;cursor:pointer}button:disabled{opacity:.5}.label{font-size:12px;color:#6c7d8e}.mono{font-variant-numeric:tabular-nums;font-family:ui-monospace,monospace}.value{font-size:22px;line-height:1.35;margin:5px 0 14px;overflow-wrap:anywhere}.error{font-size:28px;color:#185adc}.footnote{font-size:12px;color:#627486;line-height:1.5}.status{font-size:13px;line-height:1.45}#simple-result{min-height:160px}#notice{font-size:13px;line-height:1.4;color:#6c5a30;min-height:2.8em}a{color:#185adc}#legacy{display:none}.legacy-mode #simple{display:none}.legacy-mode #legacy{display:block}.legacy-mode .top{height:auto}.legacy-mode .target{margin:20px 0}.metrics{display:grid;grid-template-columns:1fr 1fr;gap:12px}.metric span{display:block;font-size:12px}.metric strong{display:block;font-size:20px}.timestamps{display:grid;gap:12px}table{width:100%;font-size:12px}#rows{font-variant-numeric:tabular-nums}
 </style></head><body>
-<div class="eyebrow">准点点击器 / MIRROR CALIBRATION</div><h1>测量手机收到点击的时刻</h1><p>保持此页在手机 Safari 前台，再用 Mac 的「iPhone 镜像」点击蓝色靶区。这里只测输入路径，不会购票或下单。</p>
-<div class="card" id="clock-card"><div class="row"><strong>① 自动校准两台设备的时钟</strong><button id="sync">重新校时 20 轮</button></div><div class="metrics"><div class="metric"><span>最佳往返延迟</span><strong id="rtt">—</strong></div><div class="metric"><span>绝对时刻不确定度估计</span><strong id="uncertainty">—</strong></div></div><p id="clock-status" class="status">正在自动校时。校时完成后再开始测试。</p><p id="clock-age" class="status">校时年龄：—</p><p class="status">校时有效期为 60 秒；新轮次开始时若已超过 40 秒，会提前重新校时，为等待与采样预留时间。</p></div>
-<div class="card"><div class="row"><strong>② 自动接收 Mac 测试计划</strong><button id="refresh" class="secondary">刷新计划</button></div><p id="plan-status" class="status">每 500 ms 自动接收 Mac 测试计划。</p><div class="row"><span class="status">首次先做单击锚定，避免错配</span><button id="prepare" class="secondary">15 秒后 · 单击锚定</button></div></div>
-<button class="target" id="target" aria-label="手机点击校准靶区"><strong>点击校准靶区</strong><span id="counter">0 / 0 次</span><span id="countdown" class="mono">等待测试计划</span></button>
-<div class="card"><div class="row"><strong>③ 查看误差</strong><button id="refresh-summary" class="secondary">更新结果</button></div><div class="metrics"><div class="metric"><span>接收相对目标 · 中位误差</span><strong id="median">—</strong></div><div class="metric"><span>绝对误差 · P95</span><strong id="p95">—</strong></div><div class="metric"><span>发送到接收 · 中位延迟</span><strong id="latency">—</strong></div><div class="metric"><span>收到样本 / 匹配发送记录</span><strong id="matched">0 / 0</strong></div></div><p id="time-basis" class="status">本机时间参考 · UTC+8；等待 Mac 发起 NTP 到点校验。</p><div class="timestamps"><div class="timestamp"><span>计划目标</span><strong class="mono" id="target-time">—</strong></div><div class="timestamp"><span>Mac 实际发出</span><strong class="mono" id="sent-time">—</strong></div><div class="timestamp"><span>手机实际收到</span><strong class="mono" id="received-time">—</strong></div></div><p id="target-date" class="status">时:分:秒.毫秒 · 北京时间</p><p class="status" id="result-status">只有 Mac 上传了实际 mouseUp 发送时间，才会显示发送到接收延迟。</p><div class="log"><table><thead><tr><th>次数</th><th>接收北京时间</th><th>目标误差</th></tr></thead><tbody id="rows"></tbody></table></div></div>
-<p class="warning">提前补偿能抵消稳定延迟，不能消除无线与系统抖动。绝对时刻不确定度包含 NTP 授时估计与手机校时 RTT/2；RTT/2 依赖网络对称假设，并非误差上限。Safari 路径的测试结果不能当成大麦或券商的实际业务响应时间。</p><p id="notice" role="status"></p><a href="/report" target="_blank">查看本轮原始 JSON</a>
+<section class="top"><h1>收到点击，是几点？</h1><p class="subtitle">手机保持此页前台，Mac 到整分点击下方蓝区。</p><div class="live mono" id="live-time">正在连接 Mac…</div><p class="ready" id="simple-clock">等待 NTP 校准；不会把手机系统时间当作 NTP。</p></section>
+<button class="target" id="target" aria-label="手机点击校准靶区"><strong>点击验时靶区</strong><span class="mono" id="countdown">等待 NTP 校时</span><span id="counter">收到时立即记时，随后回传</span></button>
+<section id="simple"><div class="card"><div class="row"><div><span class="label">目标整分 · 北京时间</span><div class="mono value" id="simple-target">—</div></div><button id="simple-next">改为下一整分</button></div><div id="simple-result"><span class="label">手机收到点击 · NTP 北京时间</span><div class="mono value" id="simple-arrival">尚未收到点击</div><span class="label">相对目标</span><div class="mono error" id="simple-error">—</div><p class="footnote" id="simple-quality">收到点击后直接显示早了或晚了多少毫秒，无需先做锚定。</p></div></div><div class="row"><button id="sync">重新校时</button><button id="simple-retry">重新回传结果</button><a id="simple-raw" href="/simple-click" target="_blank">原始记录</a></div><p class="footnote">本页使用 Mac 经公共 NTP 授时的时钟，通过局域网校准到手机。记录终点是网页的输入回调；不代表大麦或券商受理时间。无线网络不对称仍会带来不确定度。</p></section>
+<div id="legacy"><div class="card" id="clock-card"><strong>批量输入路径校准（兼容模式）</strong><div class="metrics"><div class="metric"><span>最佳往返延迟</span><strong id="rtt">—</strong></div><div class="metric"><span>绝对时刻不确定度估计</span><strong id="uncertainty">—</strong></div></div><p id="clock-status" class="status">正在自动校时</p><p id="clock-age" class="status">—</p></div><div class="card"><button id="refresh">刷新计划</button><p id="plan-status"></p><button id="prepare">15 秒后 · 单击锚定</button></div><div class="card"><button id="refresh-summary">更新结果</button><div class="metrics"><div class="metric"><span>目标误差 · P50</span><strong id="median">—</strong></div><div class="metric"><span>绝对误差 · P95</span><strong id="p95">—</strong></div><div class="metric"><span>发送到接收</span><strong id="latency">—</strong></div><div class="metric"><span>收到 / 匹配发送</span><strong id="matched">0 / 0</strong></div></div><p id="time-basis"></p><div class="timestamps"><div>计划目标 <strong class="mono" id="target-time">—</strong></div><div>Mac 发出 <strong class="mono" id="sent-time">—</strong></div><div>手机收到 <strong class="mono" id="received-time">—</strong></div></div><p id="target-date"></p><p id="result-status"></p><table><tbody id="rows"></tbody></table></div></div><p id="notice" role="status"></p>
 <script>
 'use strict';
 const el = id => document.getElementById(id);
+const SIMPLE_MODE = !!window.location && !window.location.search.includes('legacy=1');
+const DEVICE_KIND = typeof navigator !== 'undefined' && /iPhone|iPod/.test(navigator.userAgent || '') ? 'iphone' : 'desktop';
 const ms = n => Number.isFinite(n) ? n.toFixed(3) + ' ms' : '—';
 const CLOCK_MAX_AGE_MS = 60000, CLOCK_REFRESH_BEFORE_RUN_MS = 40000;
 let clock = null, plan = {runId: '', targetsMs: []}, localSamples = [], straySamples = [], latestSummary = null;
@@ -56,10 +56,10 @@ function estimateClock(t0, t1, t2, t3) {
   return {offsetMs: ((t1 - t0) + (t2 - t3)) / 2, rttMs: Math.max(0, rtt),
     uncertaintyEstimateMs: Math.max(0, rtt) / 2};
 }
-async function api(path, body) {
+async function api(path, body, keepalive = false) {
   const response = await fetch(path, {method: body ? 'POST' : 'GET',
     headers: body ? {'Content-Type': 'application/json'} : {},
-    body: body ? JSON.stringify(body) : undefined, cache: 'no-store'});
+    body: body ? JSON.stringify(body) : undefined, cache: 'no-store', keepalive});
   const json = await response.json();
   if (!response.ok) throw Error(json.error || response.statusText);
   return json;
@@ -77,11 +77,12 @@ function renderClock() {
 }
 async function syncClock() {
   if (syncTask) return syncTask;
-  if (localSamples.length > 0 && localSamples.length < plan.targetsMs.length) {
+  if (!SIMPLE_MODE && localSamples.length > 0 && localSamples.length < plan.targetsMs.length) {
     notice('本轮已开始采样，不能中途更换手机校时时钟。请完成本轮，或从 Mac 发起新计划。');
     return clockUsable(clock) ? clock : null;
   }
-  syncing = true; clock = null; renderClock(); el('sync').disabled = true;
+  const priorClock = clock;
+  syncing = true; if (!SIMPLE_MODE || !simpleUsable(clock)) clock = null; renderClock(); el('sync').disabled = true;
   syncTask = (async () => {
     try {
       const rounds = []; let identity = null;
@@ -110,14 +111,15 @@ async function syncClock() {
       rounds.sort((a, b) => a.rttMs - b.rttMs);
       const selected = rounds[0], now = phoneNow();
       const result = {...selected, rounds: 20, calibratedAtPhoneMs: now, calibratedAtMacMs: now + selected.offsetMs};
-      if (!clockMatches(result) || document.visibilityState !== 'visible') {
+      if ((!SIMPLE_MODE && !clockMatches(result)) || document.visibilityState !== 'visible') {
         throw Error('页面或测试计划已改变，等待重新校时。');
       }
       clock = result; renderClock();
+      if (SIMPLE_MODE) { ensureSimpleTarget(); renderSimpleClock(); sendSimpleReadiness(); }
       notice(timeBasis(clock) === 'ntp-utc' ? 'NTP 时间已就绪。收到点击时立即记时，随后再上传结果。' : '本机相对校时完成；NTP 到点校验请从 Mac 发起。');
       sendReadinessIfUpcoming();
       return result;
-    } catch (error) { clock = null; renderClock(); notice('校时失败：' + error.message); return null; }
+    } catch (error) { clock = SIMPLE_MODE && simpleUsable(priorClock) ? priorClock : null; renderClock(); notice('校时失败：' + error.message); return null; }
     finally { syncing = false; syncTask = null; el('sync').disabled = false; }
   })();
   return syncTask;
@@ -147,6 +149,7 @@ function renderBasis() {
     : '等待 Mac 发起测试。';
 }
 async function loadPlan() {
+  if (SIMPLE_MODE) return loadSimplePlan();
   if (loadingPlan) return;
   loadingPlan = true;
   try {
@@ -191,6 +194,7 @@ function sendSamples() {
   flushUploads();
 }
 function sendReadinessIfUpcoming() {
+  if (SIMPLE_MODE) return;
   // A reload or re-sync of a completed report must never relabel its old
   // samples with a newer LAN calibration. Only a future empty run needs ready.
   if (plan.runId && localSamples.length === 0 && savedSampleCount() === 0 && straySamples.length === 0 &&
@@ -227,6 +231,7 @@ function matchTarget(received, targets, consumed, compensation = 0, expectedLate
 function record(event) {
   // Capture the callback entry before DOM reads, plan checks or any networking.
   const callbackPhoneMs = phoneNow();
+  if (SIMPLE_MODE) { recordSimple(event, callbackPhoneMs); return; }
   const activePlan = plan, activeClock = clock;
   if (savedSampleCount() > 0 && localSamples.length === 0) {
     notice('本页显示已保存的结果，处于只读状态。请从 Mac 发起新计划，不会覆盖原来的点击。'); return;
@@ -266,6 +271,101 @@ function record(event) {
   setTimeout(() => el('target').classList.remove('hit'), 90);
   sendSamples();
 }
+let simpleTargetMs = null, simpleTargetRun = '', lastSimpleResult = null, simpleUploading = false, readinessAt = 0;
+const simpleUploads = new Map();
+function simpleUsable(reference = clock, now = phoneNow()) {
+  return !!reference && timeBasis(reference) === 'ntp-utc' && clockUsable(reference, {runId: ''}, now);
+}
+function ensureSimpleTarget() {
+  if (simpleTargetMs === null && simpleUsable()) simpleTargetMs = (Math.floor((phoneNow()+clock.offsetMs)/60000)+1)*60000;
+  el('simple-target').textContent = formatBeijing(simpleTargetMs, true);
+}
+function renderSimpleClock() {
+  ensureSimpleTarget();
+  const now = phoneNow(), valid = simpleUsable(clock, now);
+  el('live-time').textContent = valid ? formatBeijing(now+clock.offsetMs) : '等待有效 NTP 时间';
+  el('simple-clock').textContent = valid
+    ? 'NTP 已就绪 · 估计不确定度 ±'+ms(absoluteUncertainty(clock, now))+(DEVICE_KIND === 'desktop' ? ' · Mac 预览，不作为手机就绪' : '')
+    : (syncing ? '正在自动校时…' : 'NTP 未就绪或已过期，请在 Mac 打开手机验时页重新授时。');
+  if (valid && Number.isFinite(simpleTargetMs)) {
+    const delta = simpleTargetMs-(now+clock.offsetMs);
+    const lastError = lastSimpleResult && lastSimpleResult.targetMs === simpleTargetMs ? lastSimpleResult.receivedMs-simpleTargetMs : null;
+    el('countdown').textContent = lastError !== null ? (lastError >= 0 ? '晚了 ' : '早了 ')+Math.abs(lastError).toFixed(3)+' ms' :
+      delta >= 0 ? '距目标 '+(delta/1000).toFixed(1)+' 秒' : '目标已过 '+(-delta/1000).toFixed(1)+' 秒';
+  } else el('countdown').textContent = '等待 NTP 校时';
+}
+async function sendSimpleReadiness() {
+  if (!simpleUsable()) return;
+  const reference = JSON.parse(JSON.stringify(clock));
+  try { await api('/simple-ready', {clock: reference, deviceKind: DEVICE_KIND}); readinessAt = phoneNow(); }
+  catch (error) { notice('就绪状态回传失败：'+error.message); }
+}
+async function loadSimplePlan() {
+  if (loadingPlan) return;
+  loadingPlan = true;
+  try {
+    const [next, reading] = await Promise.all([api('/plan'), api('/time')]);
+    if (!knownBasis(reading)) throw Error('未知时间基准');
+    if (validPlan(next)) {
+      const changed = runIdentity(next) !== runIdentity(plan); plan = next;
+      if (changed && timeBasis(next) === 'ntp-utc' && next.targetsMs.length === 1 && next.clockFresh !== false && Math.abs(next.targetsMs[0]/60000-Math.round(next.targetsMs[0]/60000)) < 1e-7) {
+        simpleTargetMs = Math.round(next.targetsMs[0]/60000)*60000; simpleTargetRun = next.runId; ensureSimpleTarget();
+      }
+    }
+    if (timeBasis(reading) !== 'ntp-utc' || reading.clockFresh !== true) {
+      clock = null; renderSimpleClock(); return;
+    }
+    if (!clock || clockIdentity(clock) !== clockIdentity(reading) || clockAge(clock) >= CLOCK_REFRESH_BEFORE_RUN_MS) {
+      await syncClock();
+    } else if (phoneNow()-readinessAt > 1000) await sendSimpleReadiness();
+    renderSimpleClock();
+  } catch (error) { renderSimpleClock(); notice('连接 Mac 失败：'+error.message); }
+  finally { loadingPlan = false; }
+}
+function renderSimpleResult(result, local = false) {
+  if (!result || result.hasResult !== true) return;
+  el('simple-arrival').textContent = formatBeijing(result.receivedMs, true);
+  const error = result.receivedMs-result.targetMs;
+  el('simple-error').textContent = (error >= 0 ? '晚了 ' : '早了 ')+Math.abs(error).toFixed(3)+' ms';
+  el('simple-quality').textContent = '本次目标 '+formatBeijing(result.targetMs)+'；事件时估计不确定度 ±'+ms(result.totalUncertaintyEstimateMs)+
+    (local ? '。已在手机记下，正在回传。' : '。Mac 已保存；报告回传耗时不计入。');
+}
+function recordSimple(event, capturedPhoneMs) {
+  const reference = clock;
+  if (document.visibilityState !== 'visible') return;
+  if (!simpleUsable(reference, capturedPhoneMs)) { notice('本次未记录：NTP 尚未就绪或已经过期。'); return; }
+  if (!Number.isFinite(simpleTargetMs)) { notice('目标整分尚未设置，请等校时完成。'); return; }
+  const received = capturedPhoneMs+reference.offsetMs;
+  const id = 'click-'+capturedPhoneMs.toFixed(3)+'-'+Math.random().toString(16).slice(2);
+  const body = JSON.parse(JSON.stringify({id, clockId: reference.clockId, timeBasis: 'ntp-utc',
+    targetMs: simpleTargetMs, receivedMs: received, clock: reference, deviceKind: DEVICE_KIND}));
+  lastSimpleResult = {hasResult: true, ...body, totalUncertaintyEstimateMs: absoluteUncertainty(reference, capturedPhoneMs)};
+  renderSimpleResult(lastSimpleResult, true);
+  el('counter').textContent = '已记录 '+formatBeijing(received);
+  el('target').classList.add('hit'); setTimeout(() => el('target').classList.remove('hit'), 90);
+  simpleUploads.set(id, body); flushSimpleUploads();
+}
+async function flushSimpleUploads() {
+  if (simpleUploading) return;
+  simpleUploading = true;
+  try {
+    while (simpleUploads.size) {
+      const [id, body] = simpleUploads.entries().next().value;
+      try {
+        const saved = await api('/simple-click', body); simpleUploads.delete(id);
+        if (lastSimpleResult?.id === id) { lastSimpleResult = saved; renderSimpleResult(saved); notice('收到点击的 NTP 时间已回传 Mac。'); }
+      } catch (error) { notice('手机已记下时间，回传暂未成功：'+error.message+'；可点“重新回传结果”。'); break; }
+    }
+  } finally { simpleUploading = false; }
+}
+if (SIMPLE_MODE) {
+  el('simple-raw').href = DEVICE_KIND === 'iphone' ? '/simple-phone-click' : '/simple-click';
+  el('simple-next').onclick = () => {
+    if (!simpleUsable()) { notice('请先等待 NTP 校时完成。'); return; }
+    simpleTargetMs = (Math.floor((phoneNow()+clock.offsetMs)/60000)+1)*60000; simpleTargetRun = ''; ensureSimpleTarget(); renderSimpleClock();
+  };
+  el('simple-retry').onclick = flushSimpleUploads;
+} else if (document.body) document.body.classList.add('legacy-mode');
 if (window.PointerEvent) el('target').addEventListener('pointerup', record);
 else el('target').addEventListener('touchend', record, {passive: true});
 // No click listener: Safari can synthesize click after touchend/pointerup.
@@ -290,6 +390,11 @@ function applySummary(value, expectedKey = runIdentity(plan)) {
   return true;
 }
 async function summary() {
+  if (SIMPLE_MODE) {
+    try { const result = await api(DEVICE_KIND === 'iphone' ? '/simple-phone-click' : '/simple-click'); if (!lastSimpleResult && result.hasResult === true) { lastSimpleResult = result; renderSimpleResult(result); } }
+    catch (error) { notice('读取上次结果失败：'+error.message); }
+    return;
+  }
   const key = runIdentity(plan);
   try { applySummary(await api('/summary'), key); }
   catch (error) { if (key === runIdentity(plan)) notice('获取结果失败：' + error.message); }
@@ -307,6 +412,7 @@ el('prepare').onclick = async () => {
   } catch (error) { notice(error.message); }
 };
 function updateCountdown() {
+  if (SIMPLE_MODE) { renderSimpleClock(); return; }
   const nowPhone = phoneNow();
   if (clock) {
     const age = clockAge(clock, nowPhone);
@@ -331,7 +437,12 @@ function updateCountdown() {
 }
 setInterval(updateCountdown, 50);
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState !== 'visible') { clock = null; renderClock(); return; }
+  if (document.visibilityState !== 'visible') {
+    if (SIMPLE_MODE && DEVICE_KIND === 'iphone' && clock) {
+      api('/simple-ready', {deviceKind: DEVICE_KIND, visible: false, clock: {...clock}}, true).catch(() => {});
+    }
+    clock = null; renderClock(); return;
+  }
   notice('页面重新回到前台，正在重新校时。'); syncClock(); loadPlan();
 });
 setInterval(() => { if (document.visibilityState === 'visible') loadPlan(); }, 500);

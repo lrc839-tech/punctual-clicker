@@ -1,3 +1,20 @@
+# 手机网页验时（0.7.1）
+
+App 内置原生 HTTP 服务和此网页，无需 Python/Node 运行时。主页面 `/` 是独立 NTP 点击验时；原批量采样页面为 `/?legacy=1`。Python 参考服务只覆盖旧批量协议，不能用于新的 NTP 验时。
+
+新流程：Mac 点「① 打开手机验时页」取得 NTP → 手机打开显示的局域网网址 → 等 NTP 就绪 → 点击蓝区立即显示目标整分、收到北京时间及早晚毫秒 → 回传 Mac。网页没有计划也能记录；默认目标是下一整分，Mac 发布的整分计划优先。点击回调第一条指令取单调时刻，DOM 更新和上传随后进行。
+
+原生服务新增接口：
+
+- `POST /simple-ready`：手机上传当前 NTP clock 的就绪信息。
+- `GET /simple-status`：Mac 查看当前手机 clockId、clockFresh 和 LAN 校时不确定度。
+- `POST /simple-click`：`{id,clockId,timeBasis:"ntp-utc",targetMs,receivedMs,clock:{...}}`。目标必须是整分，接收须在有效校时区间，保存 `simple-click-latest.json`。
+- `GET /simple-click`：独立接收回执，包括 `errorMs`、`totalUncertaintyEstimateMs` 和 `clockValidAtEvent`。无 Mac 发出记录也可显示。
+
+Mac 与手机使用同一 NTP 锚点；浏览器是通过 LAN 对时映射该锚点，不是浏览器直接发送 UDP NTP。RTT/2 只是网络对称假设下的不确定度估计，不是误差上限。终点为网页回调，不是第三方业务受理；上传等待不计入。
+
+以下保留旧版批量采样协议说明。
+
 # 手机镜像路径校准协议与开发参考
 
 发行 App 使用 `Sources/CalibrationServer.swift` 中的原生校准服务，网页已内置；普通用户直接点击 App 中的“手机镜像校准…”即可，无需 Python。

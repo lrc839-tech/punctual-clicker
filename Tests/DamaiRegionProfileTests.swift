@@ -25,10 +25,10 @@ enum DamaiRegionProfileTests {
     static func main() throws {
         try check("默认三区具有已知参考窗口及精确窗口内坐标") {
             let p = DamaiRegionProfile.defaults
-            try expect(p.windowFrame == CGRect(x: 1115, y: 107, width: 326, height: 719), "参考窗口错误")
-            try expect(p.relativeRegions == [CGRect(x: 217, y: 653, width: 75, height: 24),
-                                             CGRect(x: 123.10546875, y: 498.5078125, width: 83.55859375, height: 16.28125),
-                                             CGRect(x: 85, y: 422, width: 163, height: 24)], "窗口内坐标有误")
+            try expect(p.windowFrame == CGRect(x: 1116, y: 146, width: 316, height: 698), "参考窗口错误")
+            try expect(p.relativeRegions == [CGRect(x: 221.72265625, y: 636.5859375, width: 61.42578125, height: 17.6171875),
+                                             CGRect(x: 122.765625, y: 475.92578125, width: 67.9921875, height: 17.359375),
+                                             CGRect(x: 103.55859375, y: 412.0546875, width: 130.87109375, height: 15.66015625)], "窗口内坐标有误")
             try expect(p.isValid && p.isComplete && DamaiRegionProfile.decode(nil) == p, "默认状态错误")
         }
         try check("版本2实际存储窗口内坐标并无损往返") {
@@ -47,13 +47,22 @@ enum DamaiRegionProfileTests {
             try expect(p.regions == regions && p.windowFrame == frame, "旧数据改变")
             try expect(p.canBind(to: moved) && p.mappedRegions(to: moved) == expected, "旧数据不能跟随新位置")
         }
-        try check("旧工厂区域迁移第二框并补齐已知窗口") {
+        try check("旧工厂区域整体迁移到最新三区并补齐已知窗口") {
             for anchor: CGRect? in [nil, DamaiRegionProfile.referenceWindowFrame] {
                 let p = DamaiRegionProfile.decode(try legacyData(oldFactory, anchor))
                 try expect(p == .defaults, "旧工厂迁移错误")
             }
             let p = DamaiRegionProfile.decode(try legacyData(DamaiRegionProfile.defaults.regions, nil))
             try expect(p == .defaults, "前版无anchor默认值无法迁移")
+            let previous: [CGRect?] = [CGRect(x: 1332, y: 760, width: 75, height: 24),
+                CGRect(x: 1238.10546875, y: 605.5078125, width: 83.55859375, height: 16.28125),
+                CGRect(x: 1200, y: 529, width: 163, height: 24)]
+            try expect(DamaiRegionProfile.decode(try legacyData(previous,
+                CGRect(x:1115,y:107,width:326,height:719))) == .defaults, "0.7.4 默认值未整体迁移")
+            let previousV2 = DamaiRegionProfile(regions: previous,
+                windowFrame: CGRect(x:1115,y:107,width:326,height:719))
+            try expect(try DamaiRegionProfile.decode(previousV2.encoded()) == .defaults,
+                "0.7.4 窗口内坐标格式未整体迁移")
         }
         try check("任一自定义差异不被工厂迁移覆盖") {
             let anchor = CGRect(x: 1100, y: 450, width: 400, height: 400)
@@ -80,6 +89,54 @@ enum DamaiRegionProfileTests {
                 let expected = p.regions.map { $0?.offsetBy(dx: delta.x, dy: delta.y) }
                 try expect(p.canBind(to: moved) && p.mappedRegions(to: moved) == expected, "平移坐标错误")
             }
+        }
+        try check("默认预设在不同镜像比例尺寸上自动绑定且不污染原始值") {
+            let original = DamaiRegionProfile.defaults
+            let local = original.relativeRegions!
+            for scale: CGFloat in [0.8, 1.2, 1.5, 2] {
+                let frame = CGRect(x: -811.25, y: 219.75, width: 316*scale, height: 698*scale)
+                guard let adapted = DamaiRegionProfile.adaptedDefault(to: frame) else { throw Failure(description: "纵向镜像不能自动适配") }
+                for i in 0..<3 {
+                    let actual = adapted.relativeRegions![i]!, r = local[i]!
+                    try expect(abs(actual.minX-r.minX*scale) < 0.000001 && abs(actual.minY-r.minY*scale) < 0.000001 && abs(actual.width-r.width*scale) < 0.000001 && abs(actual.height-r.height*scale) < 0.000001, "适配相对坐标错误")
+                }
+                try expect(adapted.canBind(to: frame) && adapted.windowFrame == frame, "适配后没有固定当次frame")
+                let changed = CGRect(x: frame.minX, y: frame.minY, width: frame.width+3, height: frame.height)
+                try expect(!adapted.canBind(to: changed), "运行中尺寸变化没有被严格守卫")
+            }
+            try expect(DamaiRegionProfile.defaults == original && DamaiRegionProfile.initialPlanProfile() == original, "适配改变了已确认默认值")
+        }
+        try check("重连反复变更位置和尺寸始终从固定预设映射，不积累缩放") {
+            let original = DamaiRegionProfile.defaults
+            for _ in 0..<10 {
+                for scale: CGFloat in [1, 1.2, 0.9, 1.5, 1] {
+                    let moved = CGRect(x: -512.25, y: 88.5, width: 316*scale, height: 698*scale)
+                    guard let bound = DamaiRegionProfile.adaptedDefault(to: moved) else {
+                        throw Failure(description: "重连后不能绑定")
+                    }
+                    let restored = DamaiRegionProfile.decode(try original.encoded())
+                    try expect(restored == original, "重连修改了持久预设")
+                    if scale == 1 {
+                        try expect(bound.relativeRegions == original.relativeRegions, "回到原尺寸发生漂移")
+                    }
+                }
+            }
+        }
+        try check("默认预设容忍小长宽比差异但不接受横向异常和过小区域") {
+            let near = CGRect(x: 20, y: 40, width: 327, height: 709)
+            try expect(DamaiRegionProfile.adaptedDefault(to: near)?.isComplete == true, "轻微窗口chrome差异未适配")
+            for bad in [CGRect(x: 0, y: 0, width: 719, height: 326),
+                        CGRect(x: 0, y: 0, width: 326, height: 500),
+                        CGRect(x: 0, y: 0, width: 163, height: 359.5),
+                        CGRect(x: 0, y: 0, width: 1, height: 2), CGRect.zero, CGRect.infinite, CGRect.null] {
+                try expect(DamaiRegionProfile.adaptedDefault(to: bad) == nil, "异常窗口仍允许预设点击")
+            }
+        }
+        try check("预设两点内尺寸抖动仍保留精确原始local值") {
+            let frame = CGRect(x: 593, y: 121, width: 317, height: 699)
+            let bound = DamaiRegionProfile.adaptedDefault(to: frame)
+            try expect(bound?.relativeRegions == DamaiRegionProfile.defaults.relativeRegions, "轻微抖动不该缩放默认位置")
+            try expect(bound?.windowFrame == frame, "未锚定当前镜像窗口")
         }
         try check("两点内尺寸抖动不缩放选区，较大缩放拒绝") {
             let p = DamaiRegionProfile(regions: regions, windowFrame: frame)

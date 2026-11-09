@@ -98,7 +98,7 @@ class CalibrationTests(unittest.TestCase):
             with urlopen(Request(base + "/test-plan", data=body, headers={"Content-Type": "application/json"})) as response:
                 self.assertEqual(json.load(response)["runId"], "http")
             with urlopen(base + "/") as response:
-                self.assertIn("校时 20 轮", response.read().decode())
+                self.assertIn("手机点击校准靶区", response.read().decode())
         finally:
             service.shutdown()
             service.server_close()

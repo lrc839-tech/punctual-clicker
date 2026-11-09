@@ -129,6 +129,10 @@ final class RegionHotkeys {
         }
         guard type == .keyDown || type == .keyUp else { return pass }
         let code = CGKeyCode(event.getIntegerValueField(.keyboardEventKeycode))
+        // The dedicated start filter owns both 4 keys, including the key-up
+        // during foreground handoff. They must not trigger this filter's
+        // initial-focus rejection before the mirror has become foreground.
+        if code == 21 || code == 86 { return pass }
         if let held = captured[code] {
             if acceptingPresses && !focusIsValid { stop(reason: "镜像已失去前台或目标窗口改变，三键连点已停止。") }
             if type == .keyUp {

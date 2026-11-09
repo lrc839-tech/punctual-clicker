@@ -187,6 +187,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
     var damai: DamaiHotkeyController!
     var phoneNTP: PhoneNTPValidationController!
     var normalOnlyRows: [NSView] = []
+    var developerPanel: NSStackView!
+    var developerButton: NSButton!
     var normalBusy: Bool { engine.isRunning || pendingNormal != nil || calibrationPreparation != nil || normalCompletionPending || phoneNTP?.isPreparing == true }
     var normalCompletionPending = false
     var normalExecutionToken = UUID()
@@ -217,6 +219,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
     let guardState = GuardState()
     lazy var engine = ClickEngine(validator: { [weak self] location in
         guard let self = self, self.guardState.check(at:location) else { return false }
+        guard self.phoneNTP?.inputReadiness.permitsInput(at: PrecisionClock.nowNs()) != false else { return false }
         if let snapshot = self.activeNetworkTime {
             return snapshot.isUsable(atMonoNs:PrecisionClock.nowNs())
         }
@@ -253,6 +256,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         powerToken = NSWorkspace.shared.notificationCenter.addObserver(forName:NSWorkspace.willSleepNotification,object:nil,queue:.main) { [weak self] _ in
             guard let self = self else { return }
             self.stop(); self.networkTime = nil; self.networkSession = UUID()
+            self.phoneNTP.pauseWebClock()
+            try? self.server?.useTimeReference(nil)
             self.networkSyncing = false; self.networkFailure = "设备休眠后需要重新授时。"
             let waiting = self.networkWaiters; self.networkWaiters = []
             waiting.forEach { $0(nil) }
@@ -262,7 +267,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
            let x = Double(CommandLine.arguments[i+1]),let y = Double(CommandLine.arguments[i+2]) {
             finishSelection(CGPoint(x:x,y:y))
         }
-        if CommandLine.arguments.contains("--native-self-test") {
+        if CommandLine.arguments.contains("--activation-regression-self-test") {
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.7) {
+                do {
+                    let result = try self.damai.runActivationRegressionSelfTest()
+                    self.writeJSON(result,name:"activation-regression-self-test.json"); exit(0)
+                } catch {
+                    self.writeJSON(["status":"failed","reason":error.localizedDescription],name:"activation-regression-self-test.json"); exit(2)
+                }
+            }
+        } else if CommandLine.arguments.contains("--native-self-test") {
             benchmarkExit = true
             DispatchQueue.main.asyncAfter(deadline:.now()+0.7) { self.localCalibration() }
         } else if CommandLine.arguments.contains("--ntp-self-test") {
@@ -273,6 +287,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
                     self.runLocal(compensated:false,networkSnapshot:snapshot)
                 }
             }
+        } else if CommandLine.arguments.contains("--phone-web-self-test") {
+            // Starts only the owned receipt service. No mouse events are posted.
+            benchmarkExit = true
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.5) { self.phoneNTP.prepareWeb(showInstructions:false) }
+        } else if CommandLine.arguments.contains("--open-phone-test-page") {
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.5) { self.phoneNTP.prepareWeb(showInstructions:false) }
         } else {
             DispatchQueue.main.asyncAfter(deadline:.now()+0.5) { self.synchronizeClock() }
         }
@@ -284,7 +304,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
     }
     func buildUI() {
         let visibleHeight = NSScreen.main?.visibleFrame.height ?? 920
-        window = NSWindow(contentRect:NSRect(x:120,y:120,width:890,height:min(880,visibleHeight-50)),styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
+        window = NSWindow(contentRect:NSRect(x:120,y:120,width:890,height:min(660,visibleHeight-50)),styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
         let version = Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? ""
         let build = Bundle.main.object(forInfoDictionaryKey:"CFBundleVersion") as? String ?? ""
         let localSigning = Bundle.main.object(forInfoDictionaryKey:"PunctualSigningChannel") as? String == "local-development"
@@ -294,8 +314,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         let root = window.contentView!; root.wantsLayer = true
         root.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
         let header = textLabel("准点点击",size:30,bold:true)
-        let desc = textLabel("单区／双区按计划点击；大麦三键默认点底部，按住切换区域，松开回到底部。",color:.secondaryLabelColor)
-        syncButton = button("校准北京时间 · NTP",#selector(syncNetworkTime))
+        syncButton = button("校准时间",#selector(syncNetworkTime))
         networkStatusLabel.preferredMaxLayoutWidth = 825
         regionMode = NSSegmentedControl(labels:["单区域","双区域轮流","大麦方案"],trackingMode:.selectOne,target:self,action:#selector(regionModeChanged))
         regionMode.selectedSegment = min(2,max(0,UserDefaults.standard.integer(forKey:"clickMode")))
@@ -307,12 +326,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         let future = button("下一个整分",#selector(setFuture))
         let local = button("② 本机校准 · 30 次",#selector(localCalibration))
         let validate = button("本机验证补偿",#selector(localValidation))
-        let phone = button("手机镜像校准…",#selector(phoneHelp))
+        let phone = button("旧版批量校准页…",#selector(phoneHelp))
         let phoneBase = button("镜像采样 · 30 次",#selector(phoneCalibration))
         let phoneValid = button("镜像验证补偿",#selector(phoneValidation))
         let readPhone = button("读取手机结果",#selector(readPhoneResults))
         let apply = button("采用实测补偿",#selector(applyCompensation))
-        let permission = button("开启辅助功能权限",#selector(requestPermission))
+        let permission = button("设置权限",#selector(requestPermission))
         startButton = button("开始等待并点击",#selector(startNormal)); startButton.bezelColor = .systemTeal
         stopButton = button("立即停止 · Esc",#selector(stop)); stopButton.isEnabled = false
         controls = [targetField,freqField,countField,compensationField,holdField,regionMode,pick,secondPickButton,future,local,validate,phone,phoneBase,phoneValid,readPhone,apply]
@@ -320,6 +339,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         let damaiPanel = damai.makePanel()
         phoneNTP = PhoneNTPValidationController(app:self)
         let phoneNTPPanel = phoneNTP.makePanel()
+        phoneNTP.addAdvancedViews([textLabel("30 次输入延迟采样与补偿",size:12,color:.secondaryLabelColor),
+            row([local,validate,phone]),row([phoneBase,phoneValid,readPhone]),calibrationLabel])
         let aRow = row([pick,pointLabel]), bRow = row([secondPickButton,secondPointLabel])
         let rateRow = row([textLabel("总频率"),freqField,textLabel("次/秒"),textLabel("总点击数"),countField,textLabel("次"),textLabel("按住"),holdField,textLabel("毫秒")])
         let compensationRow = row([textLabel("提前补偿"),compensationField,textLabel("毫秒（正数提前，负数延后）"),apply])
@@ -330,21 +351,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         logView.isEditable = false; logView.isSelectable = true; logView.font = .monospacedSystemFont(ofSize:11,weight:.regular)
         logView.textContainerInset = NSSize(width:10,height:9); scroll.documentView = logView
         scroll.heightAnchor.constraint(greaterThanOrEqualToConstant:125).isActive = true
+        developerButton = button("开发者模式",#selector(toggleDeveloperMode))
+        developerButton.setButtonType(.pushOnPushOff)
+        developerButton.setAccessibilityIdentifier("developer.toggle")
+        developerPanel = column([networkStatusLabel, damai.developerPanel,
+            textLabel("手机点击验时",size:14,bold:true), phoneNTPPanel,
+            textLabel("运行日志",size:14,bold:true), scroll],spacing:13)
+        developerPanel.isHidden = true
+        developerPanel.setAccessibilityIdentifier("developer.panel")
         let items: [NSView] = [
-            row([header, statusLabel]), desc, row([clockLabel,syncButton]), networkStatusLabel,
+            row([header, statusLabel]), row([clockLabel,syncButton]),
             row([permissionLabel,permission]),
             row([textLabel("点击模式"),regionMode]),
             aRow, bRow, damaiPanel,
-            row([textLabel("北京时间"),targetField,future,textLabel("秒固定为 00",size:12,color:.secondaryLabelColor)]),
+            row([textLabel("定时开始"),targetField,future]),
             rateRow,
             clickPlanLabel,
             compensationRow,
-            row([local,validate,phone]),
-            row([phoneBase,phoneValid,readPhone]), calibrationLabel,
-            phoneNTPPanel,
             row([startButton,stopButton]),
-            textLabel("单／双区域需固定窗口；大麦三区随镜像平移。切换应用、休眠会停止；明显缩放后请重新框选。",size:12,color:.secondaryLabelColor),
-            scroll
+            developerButton, developerPanel
         ]
         // Keep all controls reachable on smaller laptop displays after adding the B row.
         let formScroll = NSScrollView(); formScroll.hasVerticalScroller = true
@@ -357,7 +382,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
             formScroll.leadingAnchor.constraint(equalTo:root.leadingAnchor),formScroll.trailingAnchor.constraint(equalTo:root.trailingAnchor),
             formScroll.topAnchor.constraint(equalTo:root.topAnchor),formScroll.bottomAnchor.constraint(equalTo:root.bottomAnchor),
             document.widthAnchor.constraint(equalTo:formScroll.contentView.widthAnchor),
-            document.heightAnchor.constraint(greaterThanOrEqualTo:formScroll.contentView.heightAnchor),
             stack.leadingAnchor.constraint(equalTo:document.leadingAnchor,constant:28),stack.topAnchor.constraint(equalTo:document.topAnchor,constant:24),
             stack.trailingAnchor.constraint(equalTo:document.trailingAnchor,constant:-24),stack.bottomAnchor.constraint(equalTo:document.bottomAnchor,constant:-22),
             scroll.widthAnchor.constraint(equalTo:stack.widthAnchor)
@@ -369,15 +393,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
     }
     @objc func regionModeChanged() {
         UserDefaults.standard.set(regionMode.selectedSegment,forKey:"clickMode")
+        if regionMode.selectedSegment == 2 { damai?.enterPlan() }
         updateRegionControls()
+    }
+    @objc func toggleDeveloperMode() {
+        developerPanel.isHidden = developerButton.state != .on
     }
     func controlTextDidChange(_ obj: Notification) { updateClickPlan() }
     func updateRegionControls() {
         let isDamai = regionMode?.selectedSegment == 2
         normalOnlyRows.forEach { $0.isHidden = isDamai }
         damai?.panel.isHidden = !isDamai
+        damai?.developerPanel.isHidden = !isDamai
         damai?.updateControls()
-        startButton.title = isDamai ? "整分启动三键连点" : "开始等待并点击"
+        startButton.title = isDamai ? "定时开始" : "开始等待并点击"
         secondPickButton.isEnabled = usesTwoRegions && !engine.isRunning && pendingNormal == nil
         secondPointLabel.textColor = usesTwoRegions ? .secondaryLabelColor : .tertiaryLabelColor
         updateClickPlan()
@@ -653,6 +682,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         guard AXIsProcessTrusted() else { throw ClickEngineError.invalid("请先开启辅助功能权限。") }
         guard !engine.isRunning else { throw ClickEngineError.alreadyRunning }
         guard !normalCompletionPending else { throw ClickEngineError.alreadyRunning }
+        if mode != "phone-ntp-validation" { phoneNTP?.inputReadiness.stop() }
         try ClickEngine.validate(c)
         let current = windowList().compactMap(metadata).first { $0.id == target.id }
         guard let cur = current, cur.frame == target.frame else { throw ClickEngineError.invalid("目标窗口已移动、缩放或关闭，请重新圈选。") }
@@ -697,6 +727,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         if !c.regions.isEmpty { log(c.regions.count == 2 ? "A、B 轮流，每次在区域内随机落点；A \((c.count+1)/2) 次，B \(c.count/2) 次。" : "每次在 A 区域内随机落点，共 \(c.count) 次。") }
     }
     @objc func stop() {
+        damai?.cancelPendingStartShortcut()
         calibrationGeneration = UUID()
         phoneNTP?.cancel()
         if calibrationPreparation != nil {
@@ -744,6 +775,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         report["emergencyReleasePerformed"] = completion.emergencyReleasePerformed
         report["schedulerP95AbsErrorMs"] = percentile(events.map{abs($0.upLatenessMs)},0.95)
         if currentMode.hasPrefix("local") || currentMode == "ntp-local-validation" {
+            calibrationLabel.isHidden = false
             let measured = events.filter { arrivals[$0.index] != nil }
             let latencies = measured.map { PrecisionClock.signedMilliseconds(arrivals[$0.index]!,$0.mouseUpCallStartMonoNs) }
             let errors = measured.map { PrecisionClock.signedMilliseconds(arrivals[$0.index]!,$0.targetMonoNs) }
@@ -764,7 +796,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         let finishedEvents = events
         let filename = currentMode+"-"+currentRunID+".json"; writeJSON(report,name:filename)
         activeNetworkTime = nil
-        if currentMode.hasPrefix("phone") {
+        if finishedMode == "phone-ntp-validation" {
+            phoneNTP.clickFinished(sentEpochMs: finishedEvents.last.map { event in
+                finishedSnapshot.map { $0.utcEpoch(atMonoNs: event.mouseUpCallStartMonoNs)*1000 } ?? event.mouseUpWallEpoch*1000
+            }, targetMs: config.targetWallEpoch*1000, clockID: finishedClockID, reason: completion.error ?? completion.reason)
+        } else if currentMode.hasPrefix("phone") {
             let isAnchor = currentMode == "phone-anchor"
             let generation = calibrationGenerationAtStart
             var sendBody: [String:Any] = ["runId":finishedRun,"events":finishedEvents.map { event in
@@ -865,11 +901,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         return "本机局域网IP"
     }
     @objc func phoneHelp() {
-        guard !serverStarting else { return }
+        guard !normalBusy, damai?.isActive != true, !serverStarting else { return }
+        phoneNTP.pauseWebClock()
         launchServer { [weak self] result in
-            guard let self = self else { return }
+            guard let self else { return }
             switch result {
-            case .success: self.showPhoneHelp()
+            case .success:
+                do { try self.server?.useTimeReference(nil); self.showPhoneHelp() }
+                catch { self.fail(error.localizedDescription) }
             case .failure(let error): self.fail("手机校准服务无法启动：\(error.localizedDescription)")
             }
         }
@@ -878,18 +917,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         guard let active = server,active.isRunning,let port = active.boundPort,port > 0 else {
             fail("手机校准服务尚未就绪，请重新打开手机镜像校准。"); return
         }
-        let url = "http://\(localIP()):\(port)"
+        let url = "http://\(localIP()):\(port)/?legacy=1"
         let a = NSAlert(); a.messageText = "测量 iPhone 镜像的实际输入延迟"
         a.informativeText = "1. Mac 与 iPhone 连同一局域网。\n2. 在 iPhone Safari 打开下方网址，完成校时并保持前台。\n3. 锁定手机，打开 Mac 的 iPhone 镜像。\n4. 回到本工具，圈选手机页面的大按钮，再点“镜像采样”。\n5. 采用实测补偿后，再跑“镜像验证补偿”。\n\n\(url)\n\n端口由系统自动分配，每次重新启动 App 后请使用这里显示的最新网址。\nSafari 测试结果只代表这条镜像测试路径，不代表其他 App 的业务处理延迟。"
         let f = NSTextField(string:url); f.isEditable = false; f.isSelectable = true; f.frame = NSRect(x:0,y:0,width:390,height:25); a.accessoryView = f
         a.addButton(withTitle:"知道了"); a.addButton(withTitle:"在 Mac 查看测试页")
-        if a.runModal() == .alertSecondButtonReturn { NSWorkspace.shared.open(URL(string:"http://127.0.0.1:\(port)")!) }
+        if a.runModal() == .alertSecondButtonReturn { NSWorkspace.shared.open(URL(string:url)!) }
         log("内置手机校准服务已启动：\(url)；结果保存在 \(reports.appendingPathComponent("phone-calibration.json").path)")
     }
     @objc func phoneCalibration() { phoneExpectedLatency = nil; runPhone(compensated:false) }
     @objc func phoneValidation() { runPhone(compensated:true) }
     func runPhone(compensated:Bool) {
         guard !normalBusy,damai?.isActive != true else { return }
+        phoneNTP.pauseWebClock()
         guard let p = point,let t = targetWindow else { fail("先在 iPhone 镜像中的 Safari 校准页圈选测试按钮。"); return }
         guard t.pid != getpid() else { fail("镜像校准要圈选 iPhone 镜像中的按钮，不能选择本工具窗口。"); return }
         if compensated && phoneExpectedLatency == nil { fail("先完成镜像采样取得锚定延迟，再验证补偿。"); return }
@@ -917,6 +957,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
     }
     @objc func readPhoneResults() {
         guard !phoneNTP.isPreparing else { return }
+        if server?.clockMetadata["timeBasis"] as? String == "ntp-utc" {
+            phoneNTP.readLatestResult(showEmpty: true); return
+        }
         let requestedRun = currentRunID, requestedGeneration = calibrationGeneration
         api("/summary") { json in
             guard self.currentRunID == requestedRun,self.calibrationGeneration == requestedGeneration,!self.phoneNTP.isPreparing else { return }
@@ -929,6 +972,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
                (j["plannedCount"] as? Int) == 30,(j["strayCount"] as? Int ?? 0) == 0,(j["clockFresh"] as? Bool) == true,
                let run = j["runId"] as? String,run == self.currentRunID {
                 self.lastCalibration = ms; self.phoneExpectedLatency = ms; self.calibrationSource = "手机镜像 Safari"
+                self.calibrationLabel.isHidden = false
                 self.calibrationLabel.stringValue = String(format:"手机：%d样本；中位 %.2f ms；p95误差 %.2f ms；校时 ±%.2f ms / %.0f秒前",count,ms,j["p95AbsErrorMs"] as? Double ?? 0,j["clockUncertaintyEstimateMs"] as? Double ?? 0,(j["clockAgeMs"] as? Double ?? 0)/1000)
             } else { self.lastCalibration = nil; self.calibrationLabel.stringValue = "手机回执不足30次或存在异常点；不采用补偿。请重新完成校时与采样。" }
             self.log(self.calibrationLabel.stringValue)
@@ -936,6 +980,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication) -> Bool { true }
     func applicationShouldTerminate(_ sender:NSApplication) -> NSApplication.TerminateReply {
+        damai?.cancelPendingStartShortcut()
         phoneNTP?.cancel()
         if damai?.isActive == true {
             terminating = true; damai.stop(reason:"退出应用，停止大麦方案。")
@@ -946,6 +991,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         return .terminateNow
     }
     func applicationWillTerminate(_ notification:Notification) {
+        terminating = true
+        damai?.shutdownStartShortcut()
         damai?.savePreferences()
         phoneNTP?.cancel()
         for (key,control) in [("frequency",freqField),("count",countField),("compensation",compensationField),("hold",holdField)] {

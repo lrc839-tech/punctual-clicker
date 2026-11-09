@@ -4,8 +4,8 @@ setopt PIPE_FAIL
 
 project_root="${0:A:h}"
 cd "$project_root"
-version="${VERSION:-0.7.0}"
-build_number="${BUILD_NUMBER:-27}"
+version="${VERSION:-0.7.6}"
+build_number="${BUILD_NUMBER:-33}"
 output_dir="${BUILD_DIR:-$project_root/build}"
 output_dir="${output_dir:A}"
 install_requested=false

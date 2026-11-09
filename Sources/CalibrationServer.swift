@@ -50,6 +50,8 @@ final class CalibrationClockSource {
     private let lock = NSLock()
     private let rawId = "raw-" + UUID().uuidString
     private var reference: CalibrationTimeReference?
+    private var history: [String: CalibrationTimeReference] = [:]
+    private var historyOrder: [String] = []
     private static let timebase: mach_timebase_info_data_t = {
         var value = mach_timebase_info_data_t(); mach_timebase_info(&value); return value
     }()
@@ -69,10 +71,14 @@ final class CalibrationClockSource {
             }
         }
         lock.lock(); defer { lock.unlock() }
-        if let old = reference, let value, old.id == value.id, old != value {
+        if let value, let old = history[value.id], old != value {
             throw CalibrationServerError.invalid("同一 clockId 不能更换 NTP 校时参考")
         }
         reference = value
+        if let value, history[value.id] == nil {
+            history[value.id] = value; historyOrder.append(value.id)
+            while historyOrder.count > 16 { history.removeValue(forKey: historyOrder.removeFirst()) }
+        }
     }
     func reading(atMonoNs mono: UInt64 = CalibrationClockSource.nowNs()) -> CalibrationClockReading {
         lock.lock(); let reference = self.reference; lock.unlock()
@@ -80,6 +86,15 @@ final class CalibrationClockSource {
             return CalibrationClockReading(epochMs: calibrationEpochMs(), clockId: rawId,
                 timeBasis: "raw-system", fresh: true, uncertaintyMs: nil, source: "Mac 本机时钟", validUntilMs: nil, driftPPM: nil)
         }
+        return Self.project(reference, atMonoNs: mono)
+    }
+    /// Keep a bounded set of immutable anchors so an event captured just before
+    /// an automatic refresh can still be uploaded afterwards without restamping.
+    func reading(clockId: String, atMonoNs mono: UInt64 = CalibrationClockSource.nowNs()) -> CalibrationClockReading? {
+        lock.lock(); let reference = history[clockId]; lock.unlock()
+        return reference.map { Self.project($0, atMonoNs: mono) }
+    }
+    private static func project(_ reference: CalibrationTimeReference, atMonoNs mono: UInt64) -> CalibrationClockReading {
         let age = (Double(mono)-Double(reference.monoNs))/1e6
         let uncertainty = reference.uncertaintyMs + max(0, age)*reference.driftPPM/1e6
         let precisionAge = reference.driftPPM > 0 ? (100-reference.uncertaintyMs)*1e6/reference.driftPPM : reference.validityMs
@@ -92,7 +107,7 @@ final class CalibrationClockSource {
     /// not turn transport back to the Mac into part of the measured click delay.
     func acceptsEvent(epochMs: Double, clockId: String) -> Bool {
         lock.lock(); defer { lock.unlock() }
-        guard let reference else { return clockId == rawId }
+        guard let reference = history[clockId] else { return self.reference == nil && clockId == rawId }
         let age = epochMs-reference.epochMs
         return reference.id == clockId && age >= 0 && age <= reference.validityMs &&
             reference.uncertaintyMs+age*reference.driftPPM/1e6 <= 100
@@ -148,6 +163,10 @@ final class CalibrationState {
     }
     private let lock = NSLock()
     private var storage = Storage()
+    private var latestSimpleClick: [String: Any] = ["hasResult": false]
+    private var latestSimplePhoneClick: [String: Any] = ["hasResult": false]
+    private var simpleClickHistory: [[String: Any]] = []
+    private var simpleReady: [String: Any] = [:]
     private let reportURL: URL
     private let clockSource: CalibrationClockSource
 
@@ -166,6 +185,125 @@ final class CalibrationState {
     } }
     func summary() -> [String: Any] { locked { Self.summary(storage, reading: clockSource.reading()) } }
     func reportSnapshot() -> [String: Any] { locked { Self.report(storage, includeSends: false, reading: clockSource.reading()) } }
+    func simpleClickSnapshot() -> [String: Any] { locked { latestSimpleClick } }
+    func simplePhoneClickSnapshot() -> [String: Any] { locked { latestSimplePhoneClick } }
+
+    func simpleStatusSnapshot() -> [String: Any] { locked {
+        let reading = clockSource.reading()
+        var result = simpleReady
+        let age = (simpleReady["calibratedAtMacMs"] as? Double).map { reading.epochMs-$0 }
+        result["clockFresh"] = reading.fresh && reading.timeBasis == "ntp-utc" &&
+            reading.clockId == simpleReady["clockId"] as? String && (age.map { $0 >= 0 && $0 <= 60_000 } ?? false)
+        result["timeBasis"] = simpleReady["timeBasis"] ?? reading.timeBasis
+        let heartbeatAge = (simpleReady["phoneReadyAtMs"] as? Double).map { reading.epochMs-$0 }
+        result["phoneReady"] = (simpleReady["phoneReady"] as? Bool ?? false) && (result["clockFresh"] as? Bool ?? false) &&
+            (heartbeatAge.map { $0 >= 0 && $0 <= 3500 } ?? false)
+        return result
+    } }
+    func ingestSimpleReady(_ body: [String: Any]) throws -> [String: Any] {
+        try locked {
+            try calibrationValidateJSON(body)
+            if body["visible"] as? Bool == false {
+                // A hidden phone page may revoke only its own current clock's
+                // readiness; a desktop preview cannot revoke a phone heartbeat.
+                if body["deviceKind"] as? String == "iphone",
+                   let clock = body["clock"] as? [String: Any],
+                   let id = clock["clockId"] as? String, id == simpleReady["clockId"] as? String {
+                    simpleReady["phoneReady"] = false; simpleReady["visible"] = false
+                }
+                return ["phoneReady": false, "visible": false]
+            }
+            let current = clockSource.reading()
+            guard let clock = body["clock"] as? [String: Any], current.timeBasis == "ntp-utc", current.fresh,
+                  clock["clockId"] as? String == current.clockId, clock["timeBasis"] as? String == "ntp-utc" else {
+                throw CalibrationServerError.invalid("请等手机完成当前 NTP 基准校时")
+            }
+            let calibrated = try calibrationNumber(clock["calibratedAtMacMs"], "calibratedAtMacMs")
+            let uncertainty = try calibrationNumber(clock["uncertaintyEstimateMs"], "uncertaintyEstimateMs")
+            let rtt = try calibrationNumber(clock["rttMs"], "rttMs")
+            guard current.epochMs-calibrated >= -1000, current.epochMs-calibrated <= 60_000,
+                  (0...100).contains(uncertainty), rtt >= 0 else {
+                throw CalibrationServerError.invalid("手机校时已过期或不确定度无效")
+            }
+            let isPhone = body["deviceKind"] as? String == "iphone"
+            let ready: [String: Any] = ["clockId": current.clockId, "timeBasis": "ntp-utc", "clockFresh": true,
+                "phoneReady": isPhone, "visible": true, "deviceKind": isPhone ? "iphone" : "desktop",
+                "phoneReadyAtMs": current.epochMs, "calibratedAtMacMs": calibrated,
+                "clockUncertaintyEstimateMs": uncertainty, "clockRttMs": rtt]
+            if isPhone { simpleReady = ready }
+            return ready
+        }
+    }
+
+    /// Independent arrival recorder. A phone may stamp a click without a batch
+    /// plan or an uploaded Mac mouse event; its captured UTC time is committed
+    /// before transport delay is inspected. This never modifies old batch data.
+    func ingestSimpleClick(_ body: [String: Any]) throws -> [String: Any] {
+        try locked {
+            try calibrationValidateJSON(body)
+            guard let id = body["id"] as? String, !id.isEmpty, id.unicodeScalars.count <= 128 else {
+                throw CalibrationServerError.invalid("点击 id 无效")
+            }
+            guard body["timeBasis"] as? String == "ntp-utc",
+                  let clockId = body["clockId"] as? String, let eventClock = clockSource.reading(clockId: clockId) else {
+                throw CalibrationServerError.invalid("NTP 基准已改变，请让手机页重新校时后测试")
+            }
+            let target = try calibrationNumber(body["targetMs"], "targetMs")
+            let received = try calibrationNumber(body["receivedMs"], "receivedMs")
+            guard target > 0, abs(target/60_000-(target/60_000).rounded()) < 0.0000001,
+                  abs(received-target) <= 86_400_000,
+                  clockSource.acceptsEvent(epochMs: received, clockId: clockId), received <= eventClock.epochMs+1000 else {
+                throw CalibrationServerError.invalid("目标必须是整分，收到时刻必须落在有效 NTP 校时区间")
+            }
+            guard let clock = body["clock"] as? [String: Any], clock["clockId"] as? String == clockId,
+                  clock["timeBasis"] as? String == "ntp-utc" else {
+                throw CalibrationServerError.invalid("手机点击未绑定 NTP 校时时钟")
+            }
+            let calibrated = try calibrationNumber(clock["calibratedAtMacMs"], "calibratedAtMacMs")
+            let uncertainty = try calibrationNumber(clock["uncertaintyEstimateMs"], "uncertaintyEstimateMs")
+            let rtt = try calibrationNumber(clock["rttMs"], "rttMs")
+            guard received >= calibrated, received-calibrated <= 60_000, (0...100).contains(uncertainty), rtt >= 0 else {
+                throw CalibrationServerError.invalid("手机校时已过期或不确定度无效，请重新校时")
+            }
+            let ntpUncertainty = max(0, (eventClock.uncertaintyMs ?? 0)+(received-eventClock.epochMs)*(eventClock.driftPPM ?? 0)/1e6)
+            let formatter = DateFormatter(); formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.timeZone = TimeZone(identifier: "Asia/Shanghai"); formatter.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS"
+            let candidate: [String: Any] = ["hasResult": true, "id": id, "clockId": clockId, "timeBasis": "ntp-utc",
+                "targetMs": target, "receivedMs": received, "errorMs": received-target,
+                "targetBeijing": formatter.string(from: Date(timeIntervalSince1970: target/1000)),
+                "receivedBeijing": formatter.string(from: Date(timeIntervalSince1970: received/1000)),
+                "clockValidAtEvent": true, "totalUncertaintyEstimateMs": ntpUncertainty+uncertainty,
+                "clockRttMs": rtt, "source": eventClock.source, "savedAtMs": eventClock.epochMs,
+                "deviceKind": body["deviceKind"] as? String == "iphone" ? "iphone" : "desktop",
+                "measurementBoundary": "手机网页 pointerup 回调入口的 NTP 校准时刻；不含报告回传，也不代表券商或大麦业务受理"]
+            if let old = simpleClickHistory.first(where: { $0["id"] as? String == id }) {
+                guard (old["receivedMs"] as? Double) == received,
+                      (old["targetMs"] as? Double) == target,
+                      old["clockId"] as? String == clockId else {
+                    throw CalibrationServerError.invalid("同一点击 id 不能改写原始时间")
+                }
+                return old
+            }
+            let directory = reportURL.deletingLastPathComponent()
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            var history = simpleClickHistory; history.append(candidate)
+            if history.count > 100 { history.removeFirst(history.count-100) }
+            try JSONSerialization.data(withJSONObject: history, options: [.prettyPrinted, .sortedKeys])
+                .write(to: directory.appendingPathComponent("simple-click-history.json"), options: .atomic)
+            if received >= (latestSimpleClick["receivedMs"] as? Double ?? -Double.infinity) {
+                try JSONSerialization.data(withJSONObject: candidate, options: [.prettyPrinted, .sortedKeys])
+                    .write(to: directory.appendingPathComponent("simple-click-latest.json"), options: .atomic)
+                latestSimpleClick = candidate
+            }
+            if candidate["deviceKind"] as? String == "iphone", received >= (latestSimplePhoneClick["receivedMs"] as? Double ?? -Double.infinity) {
+                try JSONSerialization.data(withJSONObject: candidate, options: [.prettyPrinted, .sortedKeys])
+                    .write(to: directory.appendingPathComponent("simple-phone-click-latest.json"), options: .atomic)
+                latestSimplePhoneClick = candidate
+            }
+            simpleClickHistory = history
+            return candidate
+        }
+    }
 
     private static func targets(_ value: Storage) -> [Double] { value.plan["targetsMs"] as! [Double] }
     private static func compensation(_ value: Storage) -> Double { (value.plan["compensationMs"] as? Double) ?? 0 }
@@ -546,6 +684,9 @@ final class CalibrationHTTPServer {
                     case "/plan": result = state.planSnapshot()
                     case "/summary": result = state.summary()
                     case "/report": result = state.reportSnapshot()
+                    case "/simple-click": result = state.simpleClickSnapshot()
+                    case "/simple-status": result = state.simpleStatusSnapshot()
+                    case "/simple-phone-click": result = state.simplePhoneClickSnapshot()
                     default: respond(.error(404, "not found")); return
                     }
                 } else if request.method == "POST" {
@@ -556,6 +697,8 @@ final class CalibrationHTTPServer {
                     case "/test-plan": result = try state.setPlan(body)
                     case "/samples": result = try state.ingestSamples(body)
                     case "/send-events": result = try state.ingestSends(body)
+                    case "/simple-click": result = try state.ingestSimpleClick(body)
+                    case "/simple-ready": result = try state.ingestSimpleReady(body)
                     default: respond(.error(404, "not found")); return
                     }
                 } else { respond(.error(405, "method not allowed")); return }

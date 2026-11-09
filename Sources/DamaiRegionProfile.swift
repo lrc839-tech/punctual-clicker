@@ -8,16 +8,62 @@ struct DamaiRegionProfile: Codable, Equatable {
     var regions: [CGRect?]
     var windowFrame: CGRect?
 
-    static let referenceWindowFrame = CGRect(x: 1115, y: 107, width: 326, height: 719)
-    static let defaults = DamaiRegionProfile(regions: [
-        CGRect(x: 1332, y: 760, width: 75, height: 24),
-        CGRect(x: 1238.10546875, y: 605.5078125, width: 83.55859375, height: 16.28125),
-        CGRect(x: 1200, y: 529, width: 163, height: 24)
-    ], windowFrame: referenceWindowFrame)
+    // Confirmed on 2026-11-07. Keep the original selected fractions rather
+    // than the rounded labels in the screenshot; these are window points.
+    static let referenceWindowFrame = CGRect(x: 1116, y: 146, width: 316, height: 698)
+    static let defaultRelativeRegions = [
+        CGRect(x: 221.72265625, y: 636.5859375, width: 61.42578125, height: 17.6171875),
+        CGRect(x: 122.765625, y: 475.92578125, width: 67.9921875, height: 17.359375),
+        CGRect(x: 103.55859375, y: 412.0546875, width: 130.87109375, height: 15.66015625)
+    ]
+    static let defaults = DamaiRegionProfile(regions: defaultRelativeRegions.map {
+        Optional($0.offsetBy(dx: referenceWindowFrame.minX, dy: referenceWindowFrame.minY))
+    }, windowFrame: referenceWindowFrame)
+
+    /// A new Damai session always begins with the user's confirmed factory
+    /// rectangles. A previously saved accidental selection is never silently
+    /// promoted to the initial layout for the next session.
+    static func initialPlanProfile() -> DamaiRegionProfile { defaults }
+
+    /// Re-anchor the confirmed geometry to a current, compatible mirror window
+    /// without retaining the desktop origin where the original selection was
+    /// made. This is translation only; it deliberately does not guess a scale.
+    func anchored(to frame: CGRect) -> DamaiRegionProfile? {
+        guard let mapped = mappedRegions(to: frame) else { return nil }
+        return DamaiRegionProfile(regions: mapped, windowFrame: frame)
+    }
+
+    /// Adapt only the confirmed preset to a portrait mirror's current scale.
+    /// Custom user selections and active runs retain strict frame-size checks.
+    /// This is a geometric preset, not a claim that every app/device layout is
+    /// identical; obviously different window shapes must never be guessed.
+    static func adaptedDefault(to frame: CGRect) -> DamaiRegionProfile? {
+        if let translated = defaults.anchored(to: frame) { return translated }
+        guard validRect(frame), frame.height > frame.width,
+              let local = defaults.relativeRegions else { return nil }
+        let widthScale = frame.width / referenceWindowFrame.width
+        let heightScale = frame.height / referenceWindowFrame.height
+        let aspectScale = widthScale / heightScale
+        guard (0.5...3).contains(widthScale), (0.5...3).contains(heightScale),
+              (0.95...1.05).contains(aspectScale) else { return nil }
+        let mapped = local.map { rect -> CGRect? in
+            guard let r = rect else { return nil }
+            return CGRect(x: frame.minX + r.minX * widthScale,
+                          y: frame.minY + r.minY * heightScale,
+                          width: r.width * widthScale, height: r.height * heightScale)
+        }
+        let result = DamaiRegionProfile(regions: mapped, windowFrame: frame)
+        return result.isComplete ? result : nil
+    }
 
     private static let legacyFactoryRegions: [CGRect?] = [
         CGRect(x: 1332, y: 760, width: 75, height: 24),
         CGRect(x: 1241, y: 616, width: 77, height: 22),
+        CGRect(x: 1200, y: 529, width: 163, height: 24)
+    ]
+    private static let previousFactoryRegions: [CGRect?] = [
+        CGRect(x: 1332, y: 760, width: 75, height: 24),
+        CGRect(x: 1238.10546875, y: 605.5078125, width: 83.55859375, height: 16.28125),
         CGRect(x: 1200, y: 529, width: 163, height: 24)
     ]
 
@@ -71,9 +117,7 @@ struct DamaiRegionProfile: Codable, Equatable {
     static func decode(_ data: Data?) -> DamaiRegionProfile {
         guard let data = data, var profile = try? JSONDecoder().decode(Self.self, from: data),
               profile.isValid, profile.regions.allSatisfy({ $0 != nil }) else { return defaults }
-        if profile.regions == legacyFactoryRegions {
-            profile.regions[1] = defaults.regions[1]
-        }
+        if profile.regions == legacyFactoryRegions || profile.regions == previousFactoryRegions { return defaults }
         if profile.windowFrame == nil {
             // Only factory data has an independently known reference window.
             guard profile.regions == defaults.regions else { return defaults }

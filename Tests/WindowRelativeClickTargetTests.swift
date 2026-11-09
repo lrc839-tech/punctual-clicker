@@ -41,6 +41,22 @@ import Darwin
                            "平移后仍使用旧绝对坐标")
             }
         }
+        try check("重连新窗口身份重新绑定后沿用预设，旧身份不能继续发送") {
+            let moved = reference.offsetBy(dx: -700, dy: 99)
+            let newID = id + 10
+            guard let rebound = DamaiRegionProfile.adaptedDefault(to: moved) else {
+                throw Failure(message: "重连窗口不能绑定")
+            }
+            let newWindow = target(moved, id: newID)
+            let newResolver = WindowRelativeClickTarget(profile: rebound, pid: pid, id: newID)
+            try expect(resolve([newWindow]) == nil, "旧任务继续跟随新窗口身份")
+            for index in 0..<3 {
+                let rect = profile.relativeRegions![index]!
+                let expected = CGPoint(x: moved.minX + rect.midX, y: moved.minY + rect.midY)
+                try expect(newResolver.resolve(region: index, unitPoint: unit, windows: [newWindow]) == expected,
+                           "重连后的按钮窗口内坐标改变")
+            }
+        }
         try check("两点内窗口边界抖动不改变本地选区") {
             var changed = reference.offsetBy(dx: 101, dy: -88)
             changed.size = CGSize(width: reference.width + 2, height: reference.height - 2)

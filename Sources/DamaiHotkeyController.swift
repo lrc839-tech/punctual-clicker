@@ -13,7 +13,9 @@ final class DamaiHotkeyController: NSObject, NSWindowDelegate {
     unowned let app: AppDelegate
     let markers = RegionMarkerOverlay()
     let hotkeys = RegionHotkeys()
+    private let immediateStartHotkey = ImmediateStartHotkey()
     var panel = NSStackView()
+    var developerPanel = NSStackView()
     var regions: [CGRect?] = [nil, nil, nil]
     var target: TargetWindow?
     var selectionWindows: [NSWindow] = []
@@ -43,8 +45,8 @@ final class DamaiHotkeyController: NSObject, NSWindowDelegate {
     let duration = NSTextField(string: "90")
     let compensation = NSTextField(string: "0")
     let startDelay = NSTextField(string: "0")
-    let showMarkers = NSButton(checkboxWithTitle: "显示透明数字与区域边框", target: nil, action: nil)
-    let summary = NSTextField(wrappingLabelWithString: "默认点 1；按住 2／3 临时切换，松开回到 1。Esc 全部停止。")
+    let showMarkers = NSButton(checkboxWithTitle: "显示按钮位置", target: nil, action: nil)
+    let summary = NSTextField(wrappingLabelWithString: "")
     var regionLabels = (0..<3).map { NSTextField(labelWithString: "\($0+1)：尚未框选") }
     private let profileKey = "damai.keys.regions.v1"
     private var savedRegionProfile = DamaiRegionProfile.defaults
@@ -54,11 +56,16 @@ final class DamaiHotkeyController: NSObject, NSWindowDelegate {
     private var showingSavedRegions = true
     private var nextProfileCheck: UInt64 = 0
     private let profileLabel = NSTextField(wrappingLabelWithString: "")
+    private let positionStatus = NSTextField(labelWithString: "")
     var testWindow: NSWindow?
     var testView: ThreeRegionReceiverView?
     private var liveReceiver: ThreeRegionReceiverView?
     private var restorePhoneAfterTest = false
     private let receiverFocus = ThreeKeyFocusFlag()
+    // Used only by the explicit local regression self-test. No input sender is
+    // created while these hooks are installed.
+    private var activationRegressionRequest: (() -> Void)?
+    private var activationRegressionForeground: (() -> Bool)?
 
     init(app: AppDelegate) {
         self.app = app
@@ -70,6 +77,13 @@ final class DamaiHotkeyController: NSObject, NSWindowDelegate {
         hotkeys.onPress = { [weak self] index in self?.keyChanged(index, down: true) }
         hotkeys.onRelease = { [weak self] index in self?.keyChanged(index, down: false) }
         hotkeys.onStop = { [weak self] text in self?.stop(reason: text) }
+        immediateStartHotkey.canCapture = { [weak self] in self?.canCaptureStartShortcut() ?? false }
+        immediateStartHotkey.canStart = { [weak self] in
+            guard let self else { return false }
+            return !self.isActive && !self.app.normalBusy && !self.app.terminating
+        }
+        immediateStartHotkey.onStart = { [weak self] in self?.start(scheduled: false) }
+        immediateStartHotkey.onUnavailable = { [weak self] text in self?.app.log("快捷键 4 暂不可用：\(text)") }
     }
     private func label(_ text: String) -> NSTextField {
         let f = NSTextField(wrappingLabelWithString: text)
@@ -85,12 +99,12 @@ final class DamaiHotkeyController: NSObject, NSWindowDelegate {
         let b = NSButton(title: text, target: self, action: selector); b.bezelStyle = .rounded; return b
     }
     func makePanel() -> NSView {
-        let storedProfileData = UserDefaults.standard.data(forKey: profileKey)
-        savedRegionProfile = DamaiRegionProfile.decode(storedProfileData)
+        // Entering this plan is an explicit request for the confirmed layout.
+        // Keep any older stored editing data on disk, but do not restore an
+        // accidental selection as the next session's initial geometry.
+        savedRegionProfile = DamaiRegionProfile.initialPlanProfile()
         currentRegionProfile = savedRegionProfile
         regions = savedRegionProfile.regions
-        // Also writes unchanged v1 reference data in the explicit v2 local format.
-        persistRegionProfile()
         // The old field was used as a test-start delay despite its "advance"
         // label. Split the settings once; never apply that test value to NTP.
         let defaults = UserDefaults.standard
@@ -105,42 +119,82 @@ final class DamaiHotkeyController: NSObject, NSWindowDelegate {
         }
         showMarkers.state = UserDefaults.standard.object(forKey: "damai.keys.markers") as? Bool == false ? .off : .on
         showMarkers.target = self; showMarkers.action = #selector(toggleMarkers)
-        let selectButtons = [button("框选 1 · 底部购买", #selector(selectOne)),
-                             button("框选 2 · 努力刷新", #selector(selectTwo)),
-                             button("框选 3 · 继续尝试", #selector(selectThree))]
-        let names = ["底部", "刷新", "重试"]
-        var items: [NSView] = [label("大麦三键 · 人看页面，程序点选区。先预填场次、票档、张数和观演人，再按实际手机画面框选三个按钮。")]
+        showMarkers.toolTip = "数字对应键盘 1、2、3。橙色为待命，青色为正在点击。"
+        let selectButtons = [button("调整 1 · 底部按钮", #selector(selectOne)),
+                             button("调整 2 · 刷新按钮", #selector(selectTwo)),
+                             button("调整 3 · 重试按钮", #selector(selectThree))]
+        var details: [NSView] = [label("按钮坐标（镜像窗口内）")]
         for i in 0..<3 {
             selectButtons[i].tag = i
             regionLabels[i].font = .systemFont(ofSize: 12); regionLabels[i].textColor = .secondaryLabelColor
-            items.append(row([selectButtons[i], regionLabels[i]]))
+            details.append(row([selectButtons[i], regionLabels[i]]))
         }
         let restore = button("恢复默认选区", #selector(restoreDefaultRegions))
         profileLabel.font = .systemFont(ofSize: 12); profileLabel.textColor = .secondaryLabelColor
         profileLabel.preferredMaxLayoutWidth = 640
         profileLabel.setAccessibilityIdentifier("damai.region-profile")
-        items.append(row([restore, profileLabel]))
-        items.append(row([showMarkers, label("青色亮框＝正在执行；橙色框＝待命；点击穿透标记。")]))
-        items.append(row([label("连点频率"), label("1 · \(names[0])"), rates[0], label("2 · \(names[1])"), rates[1], label("3 · \(names[2])"), rates[2], label("次/秒")]))
-        items.append(row([label("首次／返回底部次数"), baseCount, label("次（0 持续；到数暂停，按 1 重开）")]))
-        items.append(row([label("鼠标按住"), hold, label("毫秒"), label("最长运行"), duration, label("秒"), label("整分首击提前"), compensation, label("毫秒")]))
-        items.append(row([label("立即启动等待"), startDelay, label("毫秒（0 不等待；3000＝3 秒；不影响整分启动）")]))
+        details.append(row([restore, profileLabel]))
+        details.append(row([label("鼠标按住"), hold, label("毫秒"), label("运行上限"), duration, label("秒")]))
+        details.append(row([label("立即启动等待"), startDelay, label("毫秒")]))
         startDelay.toolTip = "从按启动按钮计时，到期且目标窗口就绪后开始点击；也用于三区测试台。"
         compensation.toolTip = "仅用于整分首击的提前补偿，正数提前、负数延后。立即启动使用独立等待时间。"
+        baseCount.toolTip = "0 持续点击。填具体次数则每轮到数暂停，按 1 或松开 2／3 返回底部时重新计数。"
+        for (index, field) in rates.enumerated() {
+            field.setAccessibilityIdentifier("damai.rate\(index+1)")
+            field.setAccessibilityLabel(["底部按钮", "刷新按钮", "重试按钮"][index] + "每秒点击次数")
+        }
+        startDelay.setAccessibilityIdentifier("damai.start-delay")
+        positionStatus.font = .systemFont(ofSize: 12); positionStatus.textColor = .secondaryLabelColor
+        positionStatus.setAccessibilityIdentifier("damai.position-status")
+        var items: [NSView] = [
+            label("默认连点底部；按住 2 刷新、3 重试，松开回底部。Esc 停止。"),
+            row([showMarkers, positionStatus]),
+            row([label("点击速度"), label("底部按钮"), rates[0], label("刷新按钮"), rates[1], label("重试按钮"), rates[2], label("次/秒")]),
+            row([label("底部点击次数"), baseCount, label("次（0 持续）"), label("定时提前"), compensation, label("毫秒")])
+        ]
         summary.font = .systemFont(ofSize: 13); summary.preferredMaxLayoutWidth = 790
         summary.setAccessibilityIdentifier("damai.hotkeys.status")
+        summary.isHidden = true
         items.append(summary)
-        let immediate = button("立即启动三键连点", #selector(startImmediately))
+        let immediate = button("立即开始 · 4", #selector(startImmediately))
+        immediate.setAccessibilityIdentifier("damai.immediate-start")
+        immediate.toolTip = "大麦模式下按主键盘或数字键盘 4 启动；编辑参数时照常输入数字，运行中不重复启动。"
         let test = button("打开三区测试台", #selector(openTestBench))
-        items.append(row([immediate, test, button("三键使用说明", #selector(showGuide))]))
-        items.append(label("无按键时自动点 1；按住 2／3 接管，松开当前键返回 1 并重新计数。只有一个区域执行，不排队、不补发。按键 1 可立即回到底部。"))
-        items.append(label("三区使用窗口内坐标，移动镜像时自动跟随。明显缩放需重框。整分首击不等截图识别；Esc、切换应用、休眠会停止。进入支付时请按 Esc。"))
+        items.append(immediate)
+        details.append(row([test, button("使用说明", #selector(showGuide))]))
         ownControls = selectButtons + rates + [baseCount, hold, duration, compensation, startDelay, immediate, test, restore]
         panel = NSStackView(views: items); panel.orientation = .vertical; panel.alignment = .leading; panel.spacing = 9
         panel.setAccessibilityIdentifier("damai.panel")
+        developerPanel = NSStackView(views: details)
+        developerPanel.orientation = .vertical; developerPanel.alignment = .leading; developerPanel.spacing = 9
+        developerPanel.setAccessibilityIdentifier("damai.developer-panel")
         bindSavedRegionsIfAvailable()
         return panel
     }
+    private func canCaptureStartShortcut() -> Bool {
+        guard app.regionMode?.selectedSegment == 2, !app.terminating,
+              !CommandLine.arguments.contains("--activation-regression-self-test"),
+              NSApplication.shared.modalWindow == nil,
+              let front = NSWorkspace.shared.frontmostApplication else { return false }
+        if front.processIdentifier == getpid() {
+            guard let window = NSApplication.shared.keyWindow,
+                  window === app.window || window === testWindow else { return false }
+            let responder = window.firstResponder
+            if let text = responder as? NSTextView, text.isEditable { return false }
+            if let text = responder as? NSTextField, text.isEditable { return false }
+            if responder is NSDatePicker { return false }
+            return true
+        }
+        guard let t = target, front.processIdentifier == t.pid,
+              front.bundleIdentifier == "com.apple.ScreenContinuity" else { return false }
+        return sameWindow(t)
+    }
+    private func updateStartShortcut() {
+        immediateStartHotkey.setEnabled(app.regionMode?.selectedSegment == 2 && !app.terminating &&
+            AXIsProcessTrusted() && !CommandLine.arguments.contains("--activation-regression-self-test"))
+    }
+    func cancelPendingStartShortcut() { immediateStartHotkey.cancelPendingStart() }
+    func shutdownStartShortcut() { immediateStartHotkey.setEnabled(false) }
     private func presentRegionProfile() {
         let localRegions = currentRegionProfile.relativeRegions
         for i in 0..<3 {
@@ -151,24 +205,41 @@ final class DamaiHotkeyController: NSObject, NSWindowDelegate {
         }
         if target?.pid == getpid() {
             profileLabel.stringValue = "测试台练习选区，不会覆盖已保存的手机坐标。"
+            positionStatus.stringValue = "测试台已就绪"
         } else if !showingSavedRegions {
             profileLabel.stringValue = "重新框选中；同一窗口三区选全后自动保存。"
+            positionStatus.stringValue = "请完成三个按钮的选区"
         } else {
-            let name = savedRegionProfile.regions == DamaiRegionProfile.defaults.regions ? "初始默认选区" : "自定义选区已保存"
-            profileLabel.stringValue = name + (target == nil ? " · 等待相同大小的镜像；位置不限。" : " · 已匹配镜像；移动自动跟随，修改后自动保存。")
+            let isPreset = savedRegionProfile.relativeRegions == DamaiRegionProfile.defaults.relativeRegions
+            let name = isPreset ? "已载入预设三区" : "本次自定义选区"
+            profileLabel.stringValue = name + (target == nil ? " · 等待纵向 iPhone 镜像窗口；无需手动框选预设。" : " · 随窗口移动；" + (isPreset ? "缩放自动适配。" : "本次修改已保存。"))
+            positionStatus.stringValue = target == nil ? "等待连接 iPhone 镜像" : "三个按钮已就绪 · 随窗口移动"
         }
+    }
+    /// Called only when switching into the Damai plan, never from refresh or a
+    /// key transition. Editing remains possible during the current session;
+    /// returning to this plan restores the known-good three rectangles.
+    func enterPlan() {
+        guard !isActive, !app.normalBusy else { return }
+        markers.hide(); target = nil; showingSavedRegions = true
+        savedRegionProfile = .initialPlanProfile()
+        currentRegionProfile = savedRegionProfile; regions = savedRegionProfile.regions
+        nextProfileCheck = 0
+        bindSavedRegionsIfAvailable()
     }
     private func bindSavedRegionsIfAvailable() {
         guard showingSavedRegions, !isActive, target == nil else { return }
-        let candidates = windowList().filter {
+        let candidates: [(TargetWindow, DamaiRegionProfile)] = windowList().filter {
             ($0[kCGWindowLayer as String] as? Int ?? 0) == 0 &&
                 ($0[kCGWindowAlpha as String] as? Double ?? 1) > 0.05
-        }.compactMap(metadata).filter { t in
-            NSRunningApplication(processIdentifier: t.pid)?.bundleIdentifier == "com.apple.ScreenContinuity" &&
-                savedRegionProfile.canBind(to: t.frame)
+        }.compactMap(metadata).compactMap { t in
+            guard NSRunningApplication(processIdentifier: t.pid)?.bundleIdentifier == "com.apple.ScreenContinuity" else { return nil }
+            let profile = savedRegionProfile.relativeRegions == DamaiRegionProfile.defaults.relativeRegions
+                ? DamaiRegionProfile.adaptedDefault(to: t.frame) : savedRegionProfile.anchored(to: t.frame)
+            return profile.map { (t, $0) }
         }
-        if candidates.count == 1, let mapped = savedRegionProfile.mappedRegions(to: candidates[0].frame) {
-            target = candidates[0]; currentRegionProfile = savedRegionProfile; regions = mapped
+        if candidates.count == 1 {
+            target = candidates[0].0; currentRegionProfile = candidates[0].1; regions = currentRegionProfile.regions
         }
         presentRegionProfile()
         refreshMarkers(active: nil)
@@ -193,7 +264,7 @@ final class DamaiHotkeyController: NSObject, NSWindowDelegate {
         regions = savedRegionProfile.regions; showingSavedRegions = true
         UserDefaults.standard.removeObject(forKey: profileKey)
         bindSavedRegionsIfAvailable()
-        app.log("已恢复初始默认选区；区域仍可重新框选，完整修改会自动保存。")
+        app.log("已恢复之前确认的准确默认三区；切换进入大麦方案时也会自动恢复。")
     }
     private func writeRegionProfileDiagnostic() {
         guard let data = try? savedRegionProfile.encoded(),
@@ -217,6 +288,7 @@ final class DamaiHotkeyController: NSObject, NSWindowDelegate {
         UserDefaults.standard.set(showMarkers.state == .on, forKey: "damai.keys.markers")
     }
     func updateControls() {
+        updateStartShortcut()
         ownControls.forEach { $0.isEnabled = !isActive && !app.normalBusy }
         if app.regionMode?.selectedSegment != 2 { markers.hide() }
         else if !isActive { refreshMarkers(active: nil) }
@@ -305,6 +377,7 @@ final class DamaiHotkeyController: NSObject, NSWindowDelegate {
         return true
     }
     private func targetIsFrontmost(_ t: TargetWindow) -> Bool {
+        if let test = activationRegressionForeground { return test() }
         let isFront = NSWorkspace.shared.frontmostApplication?.processIdentifier == t.pid &&
             (t.pid != getpid() || NSApplication.shared.keyWindow === testWindow)
         receiverFocus.set(isFront)
@@ -314,6 +387,9 @@ final class DamaiHotkeyController: NSObject, NSWindowDelegate {
     func start(scheduled: Bool) {
         let requestedMono = PrecisionClock.nowNs()
         guard !isActive, !app.normalBusy else { return }
+        if showingSavedRegions, let previous = target, previous.pid != getpid(), currentWindow(previous) == nil {
+            target = nil
+        }
         bindSavedRegionsIfAvailable()
         guard app.window.makeFirstResponder(nil) else { return }
         guard AXIsProcessTrusted() else { app.fail("三键连点需要当前 App 的辅助功能权限。"); return }
@@ -328,7 +404,7 @@ final class DamaiHotkeyController: NSObject, NSWindowDelegate {
             app.writeJSON(["targetID": target?.id ?? 0, "targetPID": target?.pid ?? 0,
                 "targetFrame": (self.target.map { NSStringFromRect($0.frame) } ?? "nil") as String,
                 "current": all.compactMap(metadata).filter { $0.pid == getpid() }.map { ["id": $0.id, "frame": NSStringFromRect($0.frame)] as [String: Any] }], name: "three-keys-start-diagnostic.json")
-            app.fail("请打开相同大小的 iPhone 镜像窗口，或在当前窗口框选 1、2、3。移动位置无需重框；明显缩放后才需重新框选。"); return
+            app.fail("请先连接并显示纵向 iPhone 镜像窗口。预设三区会自动匹配位置和缩放，无需重新框选；横向、异常尺寸或多个候选窗口暂不启用。"); return
         }
         guard let count = Int(baseCount.stringValue), let holdMs = Double(hold.stringValue),
               let seconds = Double(duration.stringValue), let advance = Double(compensation.stringValue),
@@ -345,6 +421,7 @@ final class DamaiHotkeyController: NSObject, NSWindowDelegate {
         } catch { hotkeys.uninstall(); app.fail(error.localizedDescription); return }
         savePreferences()
         session = UUID(); settings = config; stopping = false; reason = ""
+        summary.isHidden = false
         liveReceiver = (t.pid == getpid() && t.id == testWindow.map { CGWindowID($0.windowNumber) }) ? testView : nil
         liveReceiver?.reset()
         liveReceiver?.setStatus("已启用 · 正在准备测试窗口", running: true)
@@ -384,7 +461,7 @@ final class DamaiHotkeyController: NSObject, NSWindowDelegate {
             if delay <= 30 { self.armScheduled(snapshot: s, epoch: epoch, advance: advance) }
             else {
                 self.app.statusLabel.stringValue = "三键 · 等待临近授时"
-                self.summary.stringValue = "等待整分；首击前约 30 秒重新授时。键盘接管在镜像前台且进入调度后生效。"
+                self.summary.stringValue = "等待定时开始 · Esc 取消"
             }
         }
     }
@@ -400,6 +477,7 @@ final class DamaiHotkeyController: NSObject, NSWindowDelegate {
         guard !activationRequested, let t = target else { return }
         activationRequested = true; activationStarted = PrecisionClock.nowNs()
         app.statusLabel.stringValue = "三键 · 准备目标窗口"
+        if let test = activationRegressionRequest { test(); return }
         if t.pid == getpid(), let w = testWindow, CGWindowID(w.windowNumber) == t.id {
             w.makeKeyAndOrderFront(nil)
             if let v = testView { w.makeFirstResponder(v) }
@@ -477,6 +555,7 @@ final class DamaiHotkeyController: NSObject, NSWindowDelegate {
         }
     }
     func tick() {
+        updateStartShortcut()
         guard isActive, !stopping, let t = target else {
             if !isActive, target != nil {
                 if updateTargetGeometry() { refreshMarkers(active: nil) }
@@ -491,7 +570,7 @@ final class DamaiHotkeyController: NSObject, NSWindowDelegate {
             }
             return
         }
-        guard AXIsProcessTrusted(), updateTargetGeometry() else { stop(reason: "辅助功能权限、窗口大小或目标窗口已改变。平移无需重框；明显缩放请重框。"); return }
+        guard AXIsProcessTrusted(), updateTargetGeometry() else { stop(reason: "辅助功能权限、窗口大小或目标窗口已改变。停止后预设会重新适配镜像，无需重新框选。"); return }
         refreshMarkers(active: requestedRegion, enabled: activationConfirmed)
         if let epoch = waitingEpoch {
             if !synchronizing, let s = app.networkTime,
@@ -502,13 +581,20 @@ final class DamaiHotkeyController: NSObject, NSWindowDelegate {
         }
         let now = PrecisionClock.nowNs()
         let untilDown = firstUp.map { Double($0)-Double(now)-(settings?.holdMs ?? 8)*1e6 } ?? 0
+        let expectedSession = session
         if !activationRequested, untilDown <= 1_000_000_000 { requestActivation() }
+        // Activation can synchronously end the session if its target exited.
+        guard session == expectedSession, isActive, !stopping else { return }
         if activationRequested {
             let foreground = targetIsFrontmost(t)
             if foreground {
                 activationConfirmed = true
                 if runner == nil { launchEngine() }
-            } else if activationConfirmed || now-activationStarted > 750_000_000 { stop(reason: "镜像未在前台或你已切换应用，已停止三键连点。"); return }
+            } else if TargetActivationTiming.shouldStop(isFrontmost: false,
+                wasConfirmed: activationConfirmed, startedAt: activationStarted,
+                now: PrecisionClock.nowNs()) {
+                stop(reason: "镜像未在前台或你已切换应用，已停止三键连点。"); return
+            }
         }
         renderStatus()
     }
@@ -517,9 +603,9 @@ final class DamaiHotkeyController: NSObject, NSWindowDelegate {
         let waiting = firstUp.map { PrecisionClock.nowNs() + UInt64((settings?.holdMs ?? 8)*1e6) < $0 } ?? false
         if waiting {
             let remaining = max(0, (Double(firstUp ?? 0)-Double(PrecisionClock.nowNs()))/1e9-(settings?.holdMs ?? 8)/1000)
-            let next = (requestedRegion ?? pendingInitialRegion)+1
+            let next = ["底部按钮", "刷新按钮", "重试按钮"][requestedRegion ?? pendingInitialRegion]
             let title = immediateStart == nil ? "等待整分首击" : "等待启动"
-            let text = String(format: "%@ · 剩余 %.1f 秒 · 到点点 %d；Esc 停止", title, remaining, next)
+            let text = String(format: "%@ · 剩余 %.1f 秒 · %@", title, remaining, next)
             liveReceiver?.setStatus(text, running: true)
             app.statusLabel.stringValue = "三键 · \(title)"
             markers.setActive(nil); summary.stringValue = text
@@ -528,11 +614,71 @@ final class DamaiHotkeyController: NSObject, NSWindowDelegate {
         liveReceiver?.setStatus(requestedRegion.map { "正在点 \($0+1) · 松开 2／3 回 1 · Esc 停止" }
             ?? "已启用 · 底部本轮到数暂停；按 1／2／3", running: true)
         markers.setActive(requestedRegion)
-        app.statusLabel.stringValue = requestedRegion.map { "三键 · 正在点 \($0+1)" } ?? "三键 · 底部限次暂停"
-        summary.stringValue = "已发出 1：\(counts[0]) ／ 2：\(counts[1]) ／ 3：\(counts[2]) 次 · " +
-            (requestedRegion == nil ? "底部本轮到数暂停；按 1 重开，或按住 2／3。" : "按住 2／3 临时接管，松开回 1；Esc 全停。")
+        app.statusLabel.stringValue = requestedRegion.map { "正在点击" + ["底部", "刷新", "重试"][$0] } ?? "底部点击已暂停"
+        summary.stringValue = "已点击 底部 \(counts[0]) · 刷新 \(counts[1]) · 重试 \(counts[2]) 次" +
+            (requestedRegion == nil ? " · 按 1 继续" : "")
+    }
+    /// Exercises the actual tick/activation path against this app's own window.
+    /// Foreground acquisition is deliberately delayed; no click engine or
+    /// system input sender is started. Reports go to the caller's test folder.
+    func runActivationRegressionSelfTest() throws -> [String: Any] {
+        func require(_ value: Bool, _ message: String) throws {
+            if !value { throw NSError(domain: "ActivationRegression", code: 1,
+                userInfo: [NSLocalizedDescriptionKey: message]) }
+        }
+        try require(AXIsProcessTrusted(), "辅助功能权限不可用，无法运行真实控制器回归。")
+        guard let own = windowList().compactMap(metadata).first(where: {
+            $0.pid == getpid() && $0.id == CGWindowID(app.window.windowNumber)
+        }) else { throw NSError(domain: "ActivationRegression", code: 2,
+            userInfo: [NSLocalizedDescriptionKey: "本机窗口不可见；请解锁 Mac 后重试。"])
+        }
+        let areas = (0..<3).map { i in CGRect(x: own.frame.minX+40+CGFloat(i)*70,
+                                             y: own.frame.minY+80, width: 40, height: 30) }
+        activationRegressionForeground = { false }
+        activationRegressionRequest = { }
+        defer {
+            if isActive { stop(reason: "activation regression cleanup") }
+            activationRegressionRequest = nil; activationRegressionForeground = nil
+        }
+        func prepare() {
+            target = own; regions = areas.map(Optional.some)
+            currentRegionProfile = DamaiRegionProfile(regions: regions, windowFrame: own.frame)
+            session = UUID(); stopping = false; reason = ""; runner = nil
+            settings = HoldClickSettings(regions: areas, frequencies: [1,1,1],
+                baseCount: 1, holdMs: 8, maximumSeconds: 1)
+            waitingEpoch = nil; immediateStart = nil
+            firstUp = PrecisionClock.nowNs()+500_000_000
+            activationRequested = false; activationConfirmed = false; activationStarted = 0
+        }
+        for _ in 0..<64 {
+            prepare()
+            let beforeTick = PrecisionClock.nowNs()
+            tick()
+            try require(isActive && activationRequested && !stopping && runner == nil,
+                "同一 tick 请求激活时不应崩溃、超时或发送点击。")
+            try require(activationStarted > beforeTick, "未覆盖旧采样早于激活起点的条件。")
+            stop(reason: "same-tick activation regression passed")
+        }
+        prepare(); activationRequested = true
+        activationStarted = PrecisionClock.nowNs()-751_000_000
+        tick()
+        try require(!isActive && runner == nil, "未激活超时后没有正常停止。")
+        prepare(); activationRequested = true; activationConfirmed = true
+        activationStarted = PrecisionClock.nowNs()
+        tick()
+        try require(!isActive && runner == nil, "已确认前台后失焦没有立即停止。")
+        prepare()
+        activationRegressionRequest = { [weak self] in self?.stop(reason: "target exited during activation") }
+        tick()
+        try require(!isActive && runner == nil && reason == "target exited during activation",
+            "激活过程中目标退出后仍继续处理旧会话。")
+        return ["status": "passed", "sameTickActivationIterations": 64,
+                "timeoutStops": true, "confirmedFocusLossStops": true,
+                "targetExitDuringActivationStops": true, "systemClicksSent": 0,
+                "accessibilityTrusted": AXIsProcessTrusted()]
     }
     func stop(reason text: String) {
+        immediateStartHotkey.cancelPendingStart()
         selectionWindows.forEach { $0.orderOut(nil) }; selectionWindows.removeAll()
         guard isActive, !stopping else { return }
         stopping = true; reason = text; waitingEpoch = nil
@@ -576,7 +722,7 @@ final class DamaiHotkeyController: NSObject, NSWindowDelegate {
     }
     @objc func showGuide() {
         let a = NSAlert(); a.messageText = "大麦三键 · 使用步骤"
-        a.informativeText = "1. 确认默认三区，或在实际 iPhone 镜像内重新框选按钮内部。完整修改会自动保存。\n2. 三区相对窗口左上角定位，镜像移到其他位置或显示器后自动跟随，无需重框。明显缩放会改变手机画面比例，需重新框选。\n3. 橙色框待命；执行区为青色亮框，标记不会挡住点击。分别设置三区频率；底部次数 0 为持续，填次数则每轮到数暂停。\n4. 立即启动会按‘立即启动等待’倒计时：3000 毫秒为 3 秒。整分启动仅使用‘整分首击提前’，不叠加这段等待。\n5. 等待时可以切区但不会提前点击。按住 2／3 接管，松开回 1；按 1 重开底部。互斥，无排队或补发。\n6. Esc 全停；切换应用、明显缩放或休眠也会停止。拖动窗口前建议先 Esc，避免与连点共用鼠标。\n\n本模式不截屏、不识别页面。已经按下的鼠标会原位释放，该次不能撤回。进入支付、验证等页面由你主动停止。三区测试台也使用立即启动等待。"
+        a.informativeText = "1. 每次切换进入大麦方案，自动使用之前确认的默认三区，不会沿用上次误选。当前会话仍可自定义框选。\n2. 三区相对窗口左上角定位，镜像移到其他位置或显示器后自动跟随。预设按当前纵向镜像窗口缩放适配；不同机型或页面布局仍以实际画面为准。\n3. 橙色框待命；执行区为青色亮框，标记不会挡住点击。分别设置三区频率；底部次数 0 为持续，填次数则每轮到数暂停。\n4. 主键盘或数字键盘 4 可立即启动，编辑参数时照常输入，按住不会重复启动。立即启动会按‘立即启动等待’倒计时：3000 毫秒为 3 秒。整分启动仅使用‘整分首击提前’，不叠加这段等待。\n5. 等待时可以切区但不会提前点击。按住 2／3 接管，松开回 1；按 1 重开底部。互斥，无排队或补发。\n6. Esc 全停；切换应用、运行中明显缩放或休眠也会停止。拖动窗口前建议先 Esc，避免与连点共用鼠标。\n\n本模式不截屏、不识别页面。已经按下的鼠标会原位释放，该次不能撤回。进入支付、验证等页面由你主动停止。三区测试台也使用立即启动等待。"
         a.runModal()
     }
     @objc func openTestBench() {

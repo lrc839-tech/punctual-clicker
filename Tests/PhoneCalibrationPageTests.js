@@ -10,7 +10,7 @@ const source = html.match(/<script>([\s\S]*?)<\/script>/)[1]
   .replace(/syncClock\(\); loadPlan\(\); summary\(\);\s*$/, '');
 let passed = 0;
 
-function harness() {
+function harness(simple = false, phone = false) {
   let now = 100000, visibility = 'visible', visibilityCost = 0;
   const timeOrigin = 1800000000000;
   const elements = new Map(), requests = [], listeners = new Map();
@@ -25,14 +25,15 @@ function harness() {
   let responder = async (url, body) => ({runId: body?.runId || '', clockId: body?.clockId,
     timeBasis: body?.timeBasis || 'raw-system', sampleCount: body?.samples?.length || 0, matchedSendCount: 0});
   const context = vm.createContext({console, Date, JSON, Number, Math, Map, Set, Promise,
+    navigator: {userAgent: phone ? "Mozilla/5.0 (iPhone)" : "Desktop"},
     performance: {timeOrigin, now: () => now},
-    window: {PointerEvent: function PointerEvent() {}},
+    window: {PointerEvent: function PointerEvent() {}, ...(simple ? {location: {search: ''}} : {})},
     document: {getElementById: element, createElement: () => new Element(),
       addEventListener(type, callback) { listeners.set('document:' + type, callback); },
       get visibilityState() { now += visibilityCost; return visibility; }},
     fetch: async (url, options) => {
       const body = options.body ? JSON.parse(options.body) : undefined;
-      requests.push({url, body});
+      requests.push({url, body, keepalive: options.keepalive});
       const json = await responder(url, body);
       return {ok: !json.error, statusText: json.error || 'OK', json: async () => json};
     },
@@ -316,6 +317,127 @@ async function check(name, body) { await body(); passed++; console.log('PASS ' +
     assert.equal(h.evaluate('matchTarget(1400,[1000,1200],new Set(),0,null)'), null);
     assert.equal(h.evaluate('matchTarget(1430,[1000,1200,1400],new Set([1]),0,30).index'), 3);
     assert.equal(h.evaluate('matchTarget(1030,[1000,1200],new Set([1]),0,30)'), null);
+  });
+  await check('简洁页无需 Mac 计划即可先显示 NTP 接收时刻，400ms 延迟不被过滤', async () => {
+    const h = harness(true);
+    h.assign('clock', h.baseClock());
+    h.assign('simpleTargetMs', Math.floor((h.now+100)/60000)*60000);
+    h.advance(h.get('simpleTargetMs')+400-(h.now+100));
+    h.setVisibilityCost(200);
+    let finish;
+    h.setResponder(() => new Promise(resolve => { finish = resolve; }));
+    const expected = h.now+100;
+    h.evaluate("record({type:'pointerup'})");
+    assert.equal(h.get('lastSimpleResult.receivedMs'), expected);
+    assert.match(h.element('simple-error').textContent, /晚了 400\.000 ms/);
+    assert.match(h.element('simple-quality').textContent, /正在回传/);
+    assert.equal(h.requests[0].url, '/simple-click');
+    assert.equal(h.requests[0].body.receivedMs, expected);
+    h.advance(1200);
+    finish({...h.get('lastSimpleResult'), clockValidAtEvent: true}); await settle();
+    assert.equal(h.get('lastSimpleResult.receivedMs'), expected);
+    assert.match(h.element('simple-quality').textContent, /Mac 已保存/);
+  });
+  await check('简洁页只接受有效 NTP；Raw、过期或隐藏页面不会写点击', () => {
+    for (const kind of ['raw', 'expired', 'hidden']) {
+      const h = harness(true); h.assign('clock', h.baseClock()); h.assign('simpleTargetMs', Math.floor(h.now/60000)*60000);
+      if (kind === 'raw') h.evaluate("clock.timeBasis='raw-system'");
+      if (kind === 'expired') h.advance(60001);
+      if (kind === 'hidden') h.setVisibility('hidden');
+      h.evaluate("record({type:'pointerup'})");
+      assert.equal(h.get('lastSimpleResult'), null, kind); assert.equal(h.requests.length, 0, kind);
+    }
+  });
+  await check('简洁页默认下一整分，Mac 整分计划优先，旧非整分计划不改目标', async () => {
+    const h = harness(true); h.assign('clock', h.baseClock());
+    h.evaluate('ensureSimpleTarget()');
+    const initial = h.get('simpleTargetMs');
+    assert.equal(initial % 60000, 0); assert.ok(initial > h.now+100);
+    let published = initial+60000;
+    h.setResponder((url, body) => {
+      if (url === '/plan') return {runId: 'minute', clockId: 'clock-a', timeBasis: 'ntp-utc', clockFresh: true, targetsMs: [published]};
+      if (url === '/time') return h.timeReply('clock-a');
+      return {clockFresh: true};
+    });
+    await h.evaluate('loadPlan()');
+    assert.equal(h.get('simpleTargetMs'), published);
+    published += 15000; await h.evaluate('loadPlan()');
+    assert.equal(h.get('simpleTargetMs'), initial+60000);
+  });
+  await check('简洁页新 NTP 基准会自动重校时并发独立就绪，不依赖旧计划', async () => {
+    const h = harness(true); h.assign('clock', h.baseClock());
+    h.assign('plan', {runId: 'old', timeBasis: 'raw-system', clockId: 'raw', targetsMs: [1]});
+    h.setResponder((url, body) => {
+      if (url === '/plan') return {runId: 'old', timeBasis: 'raw-system', clockId: 'raw', targetsMs: [1], clockFresh: false};
+      if (url === '/time') return h.timeReply('clock-b');
+      if (url === '/simple-ready') return {clockId: body.clock.clockId, clockFresh: true};
+      throw Error('no legacy samples expected');
+    });
+    await h.evaluate('loadPlan()'); await settle();
+    assert.equal(h.get('clock.clockId'), 'clock-b');
+    assert.equal(h.requests.filter(x => x.url === '/simple-ready').length, 1);
+    assert.equal(h.requests.filter(x => x.url === '/samples').length, 0);
+  });
+  await check('简洁页上传失败保留原始时间，可重试；旧响应不会覆盖较新点击', async () => {
+    const h = harness(true); h.assign('clock', h.baseClock()); h.assign('simpleTargetMs', Math.floor(h.now/60000)*60000);
+    let fail = true;
+    h.setResponder((url, body) => fail ? {error: 'offline'} : {hasResult: true, ...body, totalUncertaintyEstimateMs: 10});
+    h.evaluate("record({type:'pointerup'})"); await settle();
+    const first = h.get('lastSimpleResult.receivedMs');
+    assert.equal(h.get('simpleUploads.size'), 1); assert.match(h.element('notice').textContent, /手机已记下/);
+    fail = false; h.advance(1000); await h.evaluate('flushSimpleUploads()');
+    assert.equal(h.get('simpleUploads.size'), 0); assert.equal(h.get('lastSimpleResult.receivedMs'), first);
+  });
+  await check('简洁页后台重校时不会中断仍有效旧时钟的整分点击', async () => {
+    const h = harness(true); h.assign('clock', h.baseClock()); h.assign('simpleTargetMs', Math.floor(h.now/60000)*60000);
+    let finish, first = true;
+    h.setResponder((url, body) => {
+      if (url === '/time') {
+        if (first) { first = false; return new Promise(resolve => { finish = resolve; }); }
+        return h.timeReply('clock-a');
+      }
+      if (url === '/simple-click') return {hasResult: true, ...body, totalUncertaintyEstimateMs: 10};
+      return {clockFresh: true};
+    });
+    const pending = h.evaluate('syncClock()');
+    assert.equal(h.get('syncing'), true); assert.equal(h.get('clock.clockId'), 'clock-a');
+    h.evaluate("record({type:'pointerup'})"); await settle();
+    assert.equal(h.requests.filter(x => x.url === '/simple-click').length, 1);
+    assert.equal(h.get('lastSimpleResult.clockId'), 'clock-a');
+    finish(h.timeReply('clock-a')); await pending; await settle();
+    assert.equal(h.get('clock.clockId'), 'clock-a');
+  });
+  await check('桌面预览带设备类型且不宣称为手机，手机历史只从专用端点读取', async () => {
+    const h = harness(true); h.assign('clock', h.baseClock());
+    h.setResponder((url, body) => ({phoneReady: false}));
+    h.evaluate('renderSimpleClock()');
+    assert.match(h.element('simple-clock').textContent, /Mac 预览，不作为手机就绪/);
+    await h.evaluate('sendSimpleReadiness()');
+    assert.equal(h.requests[0].body.deviceKind, 'desktop');
+    assert.equal(h.evaluate('DEVICE_KIND'), 'desktop');
+    await h.evaluate('summary()');
+    assert.equal(h.requests.at(-1).url, '/simple-click');
+  });
+  await check('手机每秒回传就绪心跳，切离前台立即保留旧clockId撤销并清空本地时钟', async () => {
+    const h = harness(true, true); h.assign('clock', h.baseClock());
+    h.evaluate('readinessAt=phoneNow()-1500');
+    h.setResponder((url, body) => {
+      if (url === '/plan') return {runId: '', targetsMs: []};
+      if (url === '/time') return h.timeReply('clock-a');
+      return {phoneReady: true};
+    });
+    await h.evaluate('loadPlan()');
+    assert.equal(h.requests.filter(r => r.url === '/simple-ready').length, 1);
+    assert.equal(h.requests.find(r => r.url === '/simple-ready').body.deviceKind, 'iphone');
+    h.advance(500); await h.evaluate('loadPlan()');
+    assert.equal(h.requests.filter(r => r.url === '/simple-ready').length, 1);
+    h.advance(600); await h.evaluate('loadPlan()');
+    assert.equal(h.requests.filter(r => r.url === '/simple-ready').length, 2);
+    h.setVisibility('hidden'); h.listeners.get('document:visibilitychange')();
+    const revoked = h.requests.at(-1);
+    assert.equal(revoked.url, '/simple-ready'); assert.equal(revoked.body.visible, false);
+    assert.equal(revoked.body.clock.clockId, 'clock-a'); assert.equal(revoked.keepalive, true);
+    assert.equal(h.get('clock'), null);
   });
   console.log('PhoneCalibrationPageTests: ' + passed + ' checks passed; deterministic page logic only, no real browser or phone input.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -14,6 +14,12 @@ xcrun swiftc -O -swift-version 5 -parse-as-library \
   -o .build/TimingEngineTests -framework ApplicationServices
 
 task_test_status=0
+xcrun swiftc -O -swift-version 5 -parse-as-library Sources/ImmediateStartHotkey.swift Tests/ImmediateStartHotkeyTests.swift -framework AppKit -framework ApplicationServices -o .build/ImmediateStartHotkeyTests
+if ! .build/ImmediateStartHotkeyTests; then task_test_status=1; fi
+xcrun swiftc -O -swift-version 5 -parse-as-library Sources/TargetActivationTiming.swift Tests/TargetActivationTimingTests.swift -o .build/TargetActivationTimingTests
+if ! .build/TargetActivationTimingTests; then task_test_status=1; fi
+xcrun swiftc -O -swift-version 5 -parse-as-library Sources/PhoneMinuteValidationPolicy.swift Tests/PhoneMinuteValidationPolicyTests.swift -o .build/PhoneMinuteValidationPolicyTests
+if ! .build/PhoneMinuteValidationPolicyTests; then task_test_status=1; fi
 xcrun swiftc -O -swift-version 5 -parse-as-library \
   Sources/DamaiRegionProfile.swift Tests/DamaiRegionProfileTests.swift \
   -o .build/DamaiRegionProfileTests -framework ApplicationServices
