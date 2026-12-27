@@ -221,7 +221,7 @@ def make_handler(state):
             if path == "/time":
                 self.respond({"receiveMs": received, "sendMs": epoch_ms()})
             elif path == "/health":
-                self.respond({"ok": True, "service": "准点点击器手机校准", "version": 1})
+                self.respond({"ok": True, "service": "准时点击器手机校准", "version": 1})
             elif path == "/":
                 self.respond((ROOT / "index.html").read_bytes())
             elif path == "/plan":

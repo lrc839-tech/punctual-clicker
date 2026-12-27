@@ -4,8 +4,8 @@ setopt PIPE_FAIL
 
 project_root="${0:A:h}"
 cd "$project_root"
-version="${VERSION:-0.7.6}"
-build_number="${BUILD_NUMBER:-33}"
+version="${VERSION:-0.7.7}"
+build_number="${BUILD_NUMBER:-34}"
 output_dir="${BUILD_DIR:-$project_root/build}"
 output_dir="${output_dir:A}"
 install_requested=false
@@ -19,7 +19,7 @@ for argument in "$@"; do
     --help|-h)
       print -- "Usage: ./build.sh [--install]"
       print -- "Builds a self-contained Universal macOS app in build/."
-      print -- "--install also copies it to ~/Applications/准点点击器/."
+      print -- "--install also copies it to ~/Applications/准时点击器/."
       print -- "Updates must satisfy the installed code identity; --allow-identity-change explicitly permits a migration that needs reauthorization."
       print -- "Local builds reuse the configured local certificate. --distribution excludes local development identities."
       print -- "Optional environment: VERSION, BUILD_NUMBER, BUILD_DIR, SIGNING_IDENTITY."
@@ -67,7 +67,7 @@ fi
 # reattached while compiling, invalidating the distributable app bundle.
 task_build_stage=$(mktemp -d "${TMPDIR:-/tmp}/punctual-clicker-build.XXXXXX")
 trap 'rm -rf "$task_build_stage"' EXIT
-app="$task_build_stage/准点点击器.app"
+app="$task_build_stage/准时点击器.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/Calibration" "$output_dir"
 sources=(Sources/*.swift)
 for architecture in arm64 x86_64; do
@@ -90,8 +90,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>PunctualClicker</string>
 <key>CFBundleIdentifier</key><string>local.lrc.punctual-clicker</string>
-<key>CFBundleName</key><string>准点点击器</string>
-<key>CFBundleDisplayName</key><string>准点点击器</string>
+<key>CFBundleName</key><string>准时点击器</string>
+<key>CFBundleDisplayName</key><string>准时点击器</string>
 <key>CFBundleVersion</key><string>$build_number</string>
 <key>CFBundleShortVersionString</key><string>$version</string>
 <key>CFBundlePackageType</key><string>APPL</string>
@@ -114,7 +114,7 @@ else
 fi
 codesign --verify --deep --strict "$app"
 
-output_app="$output_dir/准点点击器.app"
+output_app="$output_dir/准时点击器.app"
 if /bin/ps -axo comm= | /usr/bin/grep -F -x "$output_app/Contents/MacOS/PunctualClicker" >/dev/null; then
   print -u2 -- "The output app is running; quit it before rebuilding: $output_app"; exit 1
 fi
@@ -131,17 +131,28 @@ elif [[ -z "$signing_identity" ]]; then
 fi
 
 if $install_requested; then
-  install_dir="$HOME/Applications/准点点击器"
-  install_app="$install_dir/准点点击器.app"
-  if /bin/ps -axo comm= | /usr/bin/grep -F -x "$install_app/Contents/MacOS/PunctualClicker" >/dev/null; then
+  install_dir="$HOME/Applications/准时点击器"
+  install_app="$install_dir/准时点击器.app"
+  # Validate the existing installation even when upgrading from the old name.
+  legacy_app="$HOME/Applications/准点点击器/准点点击器.app"
+  previous_app="$install_app"
+  if [[ ! -e "$install_app" && -d "$legacy_app" ]]; then
+    previous_app="$legacy_app"
+  fi
+  if /bin/ps -axo comm= | /usr/bin/grep -F -x "$previous_app/Contents/MacOS/PunctualClicker" >/dev/null; then
     print -u2 -- "The installed app is running. Quit it, then run ./build.sh --install again."; exit 1
   fi
-  if [[ -d "$install_app" ]] && ! $identity_change_allowed; then
-    /bin/zsh "$project_root/scripts/check-update-identity.sh" "$install_app" "$app"
+  if [[ -d "$previous_app" ]] && ! $identity_change_allowed; then
+    /bin/zsh "$project_root/scripts/check-update-identity.sh" "$previous_app" "$app"
   fi
   mkdir -p "$install_dir"
   rm -rf "$install_app"
   ditto --norsrc --noextattr "$app" "$install_app"
   codesign --verify --deep --strict "$install_app"
+  # Only retire the older app after the renamed copy has passed verification.
+  # Leave historical reports and all other files in the old directory intact.
+  if [[ "$previous_app" == "$legacy_app" ]]; then
+    rm -rf "$legacy_app"
+  fi
   print -- "Installed: $install_app"
 fi

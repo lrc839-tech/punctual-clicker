@@ -7,17 +7,18 @@ umask 077
 # to add a dedicated private code-signing key to their login keychain.
 if [[ "${1:-}" != "--create" || $# != 1 ]]; then
   print -- "Usage: setup-local-signing.sh --create"
-  print -- "Creates 准点点击器本机开发 in the login keychain; changes no trust settings."
+  print -- "Creates 准时点击器本机开发 in the login keychain; changes no trust settings."
   exit 2
 fi
 signing_dir="$HOME/Library/Application Support/PunctualClicker/Signing"
 identity_file="$signing_dir/local-identity.sha1"
-certificate_name="准点点击器本机开发"
+certificate_name="准时点击器本机开发"
 if [[ -f "$identity_file" ]]; then
   print -- "A persistent local identity is already configured; refusing to rotate it."
   exit 0
 fi
-if /usr/bin/security find-certificate -c "$certificate_name" >/dev/null 2>&1; then
+if /usr/bin/security find-certificate -c "$certificate_name" >/dev/null 2>&1 ||
+   /usr/bin/security find-certificate -c "准点点击器本机开发" >/dev/null 2>&1; then
   print -u2 -- "The named certificate already exists. Recover its configuration rather than creating another key."
   exit 3
 fi
@@ -33,7 +34,7 @@ prompt = no
 utf8 = yes
 string_mask = utf8only
 [subject]
-CN = 准点点击器本机开发
+CN = 准时点击器本机开发
 OU = PunctualClicker Local Development
 [extensions]
 basicConstraints = critical,CA:FALSE

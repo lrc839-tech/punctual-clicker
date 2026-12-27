@@ -95,7 +95,7 @@ final class DamaiController: NSObject {
     @objc func requestScreenPermission() {
         _ = DamaiScreenObserver.requestScreenCapturePermission()
         NSWorkspace.shared.open(URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
-        app.log("大麦页面识别需要 macOS 屏幕录制权限；请为当前安装的准点点击器开启，系统要求时重新打开 App。")
+        app.log("大麦页面识别需要 macOS 屏幕录制权限；请为当前安装的准时点击器开启，系统要求时重新打开 App。")
     }
     @objc func showGuide() {
         let alert = NSAlert(); alert.messageText = "大麦方案 · 使用步骤"

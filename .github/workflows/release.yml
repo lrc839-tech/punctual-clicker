@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Release version (for example 0.7.6)
+        description: Release version (for example 0.7.7)
         required: true
-        default: 0.7.6
+        default: 0.7.7
   push:
     branches: [main]
     paths:
@@ -30,7 +30,7 @@ jobs:
     runs-on: macos-15-intel
     timeout-minutes: 20
     env:
-      VERSION: ${{ inputs.version || '0.7.6' }}
+      VERSION: ${{ inputs.version || '0.7.7' }}
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
@@ -76,33 +76,25 @@ jobs:
         run: ./scripts/package-release.sh
       - name: Verify bundled resources and native HTTP service
         run: |
-          PATH=/usr/bin:/bin:/usr/sbin:/sbin build/准点点击器.app/Contents/MacOS/PunctualClicker --distribution-self-test
+          PATH=/usr/bin:/bin:/usr/sbin:/sbin build/准时点击器.app/Contents/MacOS/PunctualClicker --distribution-self-test
           (cd dist && shasum -a 256 -c SHA256SUMS)
       - name: Publish downloadable release
         shell: bash
         run: |
           cat > release-notes.md <<'NOTES'
-          下载下方 Assets 中的 **DMG（推荐）或 ZIP**，打开后将「准点点击器」拖到「应用程序」。不需要 AI、Python、Node.js、Xcode 或额外运行环境。Source code 是源码，不是安装包。
+          **「准点点击器」更名为「准时点击器」。** 原有点击设置和校准报告目录保持不变。
 
-          大麦方案改为三键直接控制：框选 1 底部购买、2 努力刷新、3 继续尝试。透明数字与边框显示键位，当前执行区高亮；默认点 1，按住 2／3 接管，松开当前键返回 1。三个区域互斥，无排队或补发。
+          ### 下载与安装
 
-          各区域独立频率。底部次数 0 为持续，填具体次数则每轮到数暂停；按 1 或松开临时键返回底部重新计数。提供立即启动、NTP 整分直接首击、首击补偿、运行时长上限及三区测试台。此模式不截图、不做页面识别；支付、验证、缺票等页面须由使用者按 Esc 停止并手动处理。
+          1. 在下方 Assets 中下载 **DMG** 安装包，也可选择 ZIP。支持 macOS 13 及以上的 Apple Silicon 和 Intel Mac。
+          2. 退出旧版，打开 DMG，将「准时点击器」拖到「应用程序」。新旧文件名不同，安装后请打开「准时点击器」。
+          3. 点击「设置权限」，确认当前 App 已获得辅助功能权限。首次打开或升级后，macOS 可能要求重新确认。
 
-          大麦方案每次进入恢复已确认的三区预设，旧误选不再作为初始位置；窗口平移跟随，空闲时相近比例缩放自动适配。当前会话仍可调整，测试台不覆盖预设。
+          当前安装包采用 ad-hoc 签名，未经 Apple 公证。详见[安装与权限说明](https://github.com/lrc839-tech/punctual-clicker/blob/main/docs/INSTALL.md)。
 
-          新增 NTP 手机到点单击校验，显示计划、Mac 实际发出、手机测试页实际收到三个北京时间和校时不确定度；点击瞬间记录、随后回传，不把报告上传等待算入延迟。网页无需测试计划也能立即显示点击收到的 NTP 时间与整分早晚毫秒，并回传 Mac。提供下一整分单击，无需强制框选；不会自动把单次结果采用为补偿。
+          ### 功能
 
-          新增手工挂单回执复盘，严格区分 .040 与 .400。手机测试页结果不代表券商受理耗时；复盘不会自动挂单或改变补偿。
-
-          默认三区按 2026-11-07 最新框选更新：1=(222,637,61,18)、2=(123,476,68,17)、3=(104,412,131,16)，内部保留原始小数，参考窗口316×698点。当前会话仍可自定义；切换进入大麦恢复已确认预设。
-
-          新增独立“立即启动等待”：3000 毫秒为按钮后等待 3 秒，也用于三区测试台；倒计时中可切区或 Esc 取消。“整分首击提前”保持独立，不叠加测试等待。
-
-          保留单区、双区、NTP 北京时间、整分定时、延迟补偿、Esc 停止，以及自动分配端口的原生手机校准服务。
-
-          **首次打开：** 当前为 ad-hoc 签名，未使用 Developer ID 签名或 Apple 公证。首次下载后，macOS 可能要求使用者在「系统设置 → 隐私与安全性」确认仍要打开，并亲自开启辅助功能权限。三键模式不需要屏幕录制，键盘拦截以系统实际授权为准。详见仓库 docs/INSTALL.md。
-
-          本版在 GitHub 的 macOS Intel runner 从源码构建 Universal App，运行回归测试及无外部运行时的内置资源／HTTP 自检；Apple Silicon 已在开发机运行验证。真实全新 Mac 的安装和 Gatekeeper 流程仍需由接收者完成。软件不保证 ±1 毫秒或任何第三方业务结果。
+          支持北京时间校准、整分定时、单区与双区点击、三键切换、iPhone 镜像延迟校准和回执复盘。按 Esc 可停止。三键模式不识别页面，遇到支付或验证请手动停止。
 
           SHA256SUMS 用于核对安装包，release-manifest.json 记录架构和签名／公证状态。
           NOTES
@@ -112,5 +104,5 @@ jobs:
             exit 1
           fi
           gh release create "v$VERSION" --target "$GITHUB_SHA" \
-            --title "准点点击器 $VERSION · 独立安装包" --notes-file release-notes.md \
+            --title "准时点击器 $VERSION · 独立安装包" --notes-file release-notes.md \
             dist/*.dmg dist/*.zip dist/SHA256SUMS dist/release-manifest.json

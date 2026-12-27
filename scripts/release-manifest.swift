@@ -13,7 +13,7 @@ let assets: [[String: Any]] = try args[4...5].map { path in
     return ["name": url.lastPathComponent, "sizeBytes": data.count, "sha256": digest]
 }
 let manifest: [String: Any] = [
-    "application": "准点点击器",
+    "application": "准时点击器",
     "version": args[1],
     "architectures": ["arm64", "x86_64"],
     "minimumMacOS": "13.0",

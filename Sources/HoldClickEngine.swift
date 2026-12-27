@@ -115,7 +115,7 @@ final class HoldClickEngine: @unchecked Sendable {
                     firstUpFloor: firstMouseUpMonoNs ?? 0, reference: reference,
                     onEvent: onEvent, onState: onState, onComplete: onComplete)
         }
-        worker.name = "准点点击器 · 三键互斥调度"
+        worker.name = "准时点击器 · 三键互斥调度"
         worker.qualityOfService = .userInteractive
         worker.start()
     }

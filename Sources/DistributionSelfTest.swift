@@ -40,6 +40,11 @@ enum DistributionSelfTest {
         }
         func json(_ data:Data) -> [String:Any] { (try? JSONSerialization.jsonObject(with:data)) as? [String:Any] ?? [:] }
         do {
+            guard let appName = Bundle.main.object(forInfoDictionaryKey:"CFBundleDisplayName") as? String,
+                  appName == "准时点击器",
+                  Bundle.main.object(forInfoDictionaryKey:"CFBundleName") as? String == appName else {
+                complete("Unexpected application name"); return result
+            }
             guard let resources = Bundle.main.resourceURL?.appendingPathComponent("Calibration",isDirectory:true),
                   files.fileExists(atPath:resources.appendingPathComponent("index.html").path) else {
                 complete("Bundled calibration page is missing"); return result
@@ -53,9 +58,15 @@ enum DistributionSelfTest {
                     else { complete("Native server has no bound port") }; return
                 }
                 request(port,"/health") { data in
-                    guard json(data)["ok"] as? Bool == true else { complete("Health check failed"); return }
+                    let health = json(data)
+                    guard health["ok"] as? Bool == true, health["service"] as? String == appName + "手机校准" else {
+                        complete("Health check failed"); return
+                    }
                     request(port,"/") { page in
-                        guard String(data:page,encoding:.utf8)?.contains("点击校准靶区") == true else { complete("Bundled page was not served"); return }
+                        guard let html = String(data:page,encoding:.utf8),
+                              html.contains("<title>" + appName), html.contains("点击校准靶区") else {
+                            complete("Incorrect bundled calibration page"); return
+                        }
                         request(port,"/time") { data in
                             let time = json(data)
                             guard let receive = time["receiveMs"] as? Double,let send = time["sendMs"] as? Double,send >= receive else { complete("Server timestamps invalid"); return }

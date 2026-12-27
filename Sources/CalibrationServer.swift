@@ -668,7 +668,7 @@ final class CalibrationHTTPServer {
                 var value = send.metadata
                 value["receiveMs"] = request.receivedMs; value["sendMs"] = send.epochMs
                 respond(.json(value)); return
-            case "/health": respond(.json(["ok": true, "service": "准点点击器手机校准", "version": 1])); return
+            case "/health": respond(.json(["ok": true, "service": "准时点击器手机校准", "version": 1])); return
             case "/": respond(CalibrationHTTPResponse(status: 200, mime: "text/html; charset=utf-8", data: indexData)); return
             default: break
             }

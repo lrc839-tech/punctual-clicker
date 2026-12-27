@@ -299,7 +299,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
     }
     func setupMenu() {
         let main = NSMenu(), app = NSMenuItem(), sub = NSMenu()
-        sub.addItem(withTitle:"退出准点点击器",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
+        sub.addItem(withTitle:"退出准时点击器",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
         app.submenu = sub; main.addItem(app); NSApplication.shared.mainMenu = main
     }
     func buildUI() {
@@ -308,12 +308,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         let version = Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? ""
         let build = Bundle.main.object(forInfoDictionaryKey:"CFBundleVersion") as? String ?? ""
         let localSigning = Bundle.main.object(forInfoDictionaryKey:"PunctualSigningChannel") as? String == "local-development"
-        window.title = "准点点击器 \(version) (\(build))" + (localSigning ? " · 本机签名" : "")
+        window.title = "准时点击器 \(version) (\(build))" + (localSigning ? " · 本机签名" : "")
         window.minSize = NSSize(width:890,height:620); window.delegate = self
         window.isReleasedWhenClosed = false
         let root = window.contentView!; root.wantsLayer = true
         root.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
-        let header = textLabel("准点点击",size:30,bold:true)
+        let header = textLabel("准时点击器",size:30,bold:true)
         syncButton = button("校准时间",#selector(syncNetworkTime))
         networkStatusLabel.preferredMaxLayoutWidth = 825
         regionMode = NSSegmentedControl(labels:["单区域","双区域轮流","大麦方案"],trackingMode:.selectOne,target:self,action:#selector(regionModeChanged))
@@ -560,7 +560,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
     @objc func requestPermission() {
         _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String:true] as CFDictionary)
         NSWorkspace.shared.open(URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
-        log("在系统设置中开启“准点点击器”的辅助功能权限，然后回到此窗口；无需输入账户密码给本工具。")
+        log("在系统设置中开启“准时点击器”的辅助功能权限，然后回到此窗口；无需输入账户密码给本工具。")
     }
     @objc func selectPosition() { selectRegion(0) }
     @objc func selectSecondPosition() { selectRegion(1) }
@@ -651,11 +651,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
     @objc func localValidation() { runLocal(compensated:true) }
     func runLocal(compensated: Bool,networkSnapshot:NetworkTimeSnapshot? = nil) {
         guard !normalBusy,damai?.isActive != true else { return }
-        guard AXIsProcessTrusted() else { fail("需要先为已生成的“准点点击器.app”开启辅助功能权限。调度基准可在无此权限时运行，但真实系统点击测试不能跳过权限。"); return }
+        guard AXIsProcessTrusted() else { fail("需要先为已生成的“准时点击器.app”开启辅助功能权限。调度基准可在无此权限时运行，但真实系统点击测试不能跳过权限。"); return }
         let preparation = UUID(); calibrationPreparation = preparation
         controls.forEach { $0.isEnabled = false }; startButton.isEnabled = false; stopButton.isEnabled = true
         let w = NSWindow(contentRect:NSRect(x:0,y:0,width:430,height:280),styleMask:[.titled,.closable],backing:.buffered,defer:false)
-        w.title = "准点点击器 · 本机接收测试"; w.isReleasedWhenClosed = false
+        w.title = "准时点击器 · 本机接收测试"; w.isReleasedWhenClosed = false
         let v = ReceiverView(frame:CGRect(x:0,y:0,width:430,height:280)); w.contentView = v
         v.onReceive = { [weak self] i,n in self?.arrivals[i] = n }
         receiverWindow?.close(); receiverWindow = w; receiverView = v

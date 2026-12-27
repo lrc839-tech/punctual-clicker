@@ -4,7 +4,7 @@ setopt PIPE_FAIL
 
 project_root="${0:A:h:h}"
 cd "$project_root"
-version="${VERSION:-0.7.6}"
+version="${VERSION:-0.7.7}"
 output_dir="${BUILD_DIR:-$project_root/build}"
 output_dir="${output_dir:A}"
 dist_dir="${DIST_DIR:-$project_root/dist}"
@@ -28,7 +28,7 @@ if [[ -n "${NOTARY_PROFILE:-}" && -z "${SIGNING_IDENTITY:-}" ]]; then
   print -u2 -- "NOTARY_PROFILE requires a Developer ID SIGNING_IDENTITY."; exit 2
 fi
 if ! $skip_build; then VERSION="$version" "$project_root/build.sh" --distribution; fi
-source_app="$output_dir/准点点击器.app"
+source_app="$output_dir/准时点击器.app"
 [[ -d "$source_app" ]] || { print -u2 -- "Missing app: $source_app"; exit 1; }
 package_channel=$(/usr/libexec/PlistBuddy -c 'Print :PunctualSigningChannel' "$source_app/Contents/Info.plist" 2>/dev/null || true)
 if [[ "$package_channel" == "local-development" ]]; then
@@ -50,7 +50,7 @@ actual_version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' 
 task_package_stage=$(mktemp -d "${TMPDIR:-/tmp}/punctual-clicker-package.XXXXXX")
 trap 'rm -rf "$task_package_stage"' EXIT
 mkdir -p "$dist_dir" "$task_package_stage/dmg"
-app="$task_package_stage/dmg/准点点击器.app"
+app="$task_package_stage/dmg/准时点击器.app"
 ditto --norsrc --noextattr "$source_app" "$app"
 if [[ -n "${SIGNING_IDENTITY:-}" ]]; then
   codesign --force --sign "$SIGNING_IDENTITY" --options runtime --timestamp \
@@ -85,7 +85,7 @@ dmg="$dist_dir/$asset_base.dmg"
 zip="$dist_dir/$asset_base.zip"
 # Replacing these generated release assets does not alter installed applications.
 rm -f "$dmg" "$zip"
-hdiutil create -volname "准点点击器 $version" -srcfolder "$task_package_stage/dmg" -ov -format UDZO "$dmg"
+hdiutil create -volname "准时点击器 $version" -srcfolder "$task_package_stage/dmg" -ov -format UDZO "$dmg"
 if [[ -n "${SIGNING_IDENTITY:-}" ]]; then
   codesign --force --sign "$SIGNING_IDENTITY" --timestamp "$dmg"
 fi

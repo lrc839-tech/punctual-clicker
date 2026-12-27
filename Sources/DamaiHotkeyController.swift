@@ -731,7 +731,7 @@ final class DamaiHotkeyController: NSObject, NSWindowDelegate {
         profileLabel.stringValue = "测试台练习选区，不会覆盖已保存的手机坐标。"
         markers.hide(); testWindow?.delegate = nil; testWindow?.close(); restorePhoneAfterTest = false
         let w = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 360, height: 560), styleMask: [.titled, .closable], backing: .buffered, defer: false)
-        w.title = "准点点击器 · 三区测试台"; w.isReleasedWhenClosed = false; w.animationBehavior = .none
+        w.title = "准时点击器 · 三区测试台"; w.isReleasedWhenClosed = false; w.animationBehavior = .none
         let v = ThreeRegionReceiverView(frame: CGRect(x: 0, y: 0, width: 360, height: 560))
         v.onStart = { [weak self] in
             guard let self = self, !self.isActive else { return }

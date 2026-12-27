@@ -15,7 +15,7 @@ enum DamaiScreenError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .permissionRequired:
-            return "大麦页面识别需要屏幕录制权限。请为当前准点点击器开启权限后重试。"
+            return "大麦页面识别需要屏幕录制权限。请为当前准时点击器开启权限后重试。"
         case .busy:
             return "上一帧页面识别尚未完成，请稍后再试。"
         case .invalidViewport:

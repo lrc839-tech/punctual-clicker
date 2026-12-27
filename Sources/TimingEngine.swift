@@ -191,7 +191,7 @@ final class ClickEngine: @unchecked Sendable {
                     schedulingReference:schedulingReference,
                     onEvent: onEvent, onComplete: onComplete)
         }
-        worker.name = "准点点击器 · 高精度调度"
+        worker.name = "准时点击器 · 高精度调度"
         worker.qualityOfService = .userInteractive
         worker.start()
     }
